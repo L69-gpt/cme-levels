@@ -2,7 +2,7 @@
 computes dealer GEX levels and straddle-based SD vols, and sends ready paste lines to Telegram.
 
 Modes:
-  python cme_auto.py --discover   → finds the option product codes for 6E / NQ / GC and prints the cost (cheap, run once)
+  python cme_auto.py --discover   → finds the option product codes for 6E / NQ / GC / ZT / ZN / CL and prints the cost (cheap, run once)
   python cme_auto.py              → daily run (needs products.json from discover)
 Env: DATABENTO_API_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, MAX_COST (USD, default 3), BASIS_EUR/BASIS_NAS/BASIS_GOLD (optional overrides)
 """
@@ -19,6 +19,8 @@ PRODUCTS = {
     # dur = approx. modified duration of the futures (CTD) → converts price moves to yield bp
     "ZT":   {"tv": "CBOT", "settle_utc": "19:00", "root": "ZT", "mult": 2000,   "spot": [], "dec": 4, "dur": 1.9, "yld": "US 2y"},
     "ZN":   {"tv": "CBOT", "settle_utc": "19:00", "root": "ZN", "mult": 1000,   "spot": [], "dec": 4, "dur": 6.3, "yld": "US 10y"},
+    # WTI crude oil (NYMEX CL). No free spot feed → levels in futures prices; the indicator converts them live onto USOIL / CL1!
+    "OIL":  {"tv": "NYMEX", "settle_utc": "19:30", "root": "CL", "mult": 1000,   "spot": [], "dec": 2},
 }
 GEX_DAYS = 35           # expiries inside this window count for GEX
 MAX_COST = float(os.environ.get("MAX_COST", "3"))
@@ -183,7 +185,8 @@ COT = {"EUR": ("gpe5-46if", "099741", "lev_money_positions_long", "lev_money_pos
        "NAS": ("gpe5-46if", "209742", "lev_money_positions_long", "lev_money_positions_short", "Leveraged funds"),
        "GOLD": ("72hh-3qpy", "088691", "m_money_positions_long_all", "m_money_positions_short_all", "Managed money"),
        "ZT": ("gpe5-46if", "042601", "lev_money_positions_long", "lev_money_positions_short", "Leveraged funds"),
-       "ZN": ("gpe5-46if", "043602", "lev_money_positions_long", "lev_money_positions_short", "Leveraged funds")}
+       "ZN": ("gpe5-46if", "043602", "lev_money_positions_long", "lev_money_positions_short", "Leveraged funds"),
+       "OIL": ("72hh-3qpy", "067651", "m_money_positions_long_all", "m_money_positions_short_all", "Managed money")}
 
 def cot_line(name):
     try:
@@ -210,7 +213,7 @@ def cot_line(name):
 
 # ───────── Level scorecard: log each day's levels, score them after the day ends ─────────
 # Futures prices (same units as the levels) from Yahoo 15m bars. Free.
-YF = {"EUR": "6E=F", "NAS": "NQ=F", "GOLD": "GC=F", "ZT": "ZT=F", "ZN": "ZN=F"}
+YF = {"EUR": "6E=F", "NAS": "NQ=F", "GOLD": "GC=F", "ZT": "ZT=F", "ZN": "ZN=F", "OIL": "CL=F"}
 KIND_NAME = {"FLIP": "Flip", "PUT": "Put wall", "CALL": "Call wall", "POS": "+γ pin", "NEG": "−γ accel",
              "SD05": "±0.5SD", "SD1": "±1SD", "EXP": "EXP pin"}
 
@@ -380,7 +383,7 @@ def run(c):
         if len(px):
             ref[name] = float(px.loc[pd.to_datetime(fr.loc[px.index, "expiration"], utc=True).idxmin()]) if False else float(px.median())
     # 2) only options near price and inside the expiry window
-    BAND = {"EUR": 0.05, "NAS": 0.12, "GOLD": 0.12, "ZT": 0.02, "ZN": 0.05}
+    BAND = {"EUR": 0.05, "NAS": 0.12, "GOLD": 0.12, "ZT": 0.02, "ZN": 0.05, "OIL": 0.12}
     exp_ = pd.to_datetime(defs["expiration"], utc=True)
     near = pd.Series(False, index=defs.index)
     for name, p in PRODUCTS.items():
@@ -521,8 +524,8 @@ def run(c):
         say(f"Weekly vol {volw:.2f}% (locked {stp['week']}, expiry {stp['wexp']}) · Monthly vol {volm:.2f}% (locked {stp['month']}, expiry {stp['mexp']})")
         # ── positioning extras: skew, term structure, vanna / charm ──
         flip_note = " (DXY: opposite)" if name == "EUR" else " (yield: opposite)" if "dur" in p else ""
-        up_word = {"EUR": "EUR UP / USD down", "NAS": "NAS UP", "GOLD": "GOLD UP"}.get(name, f"bonds UP = {p.get('yld', '')} YIELD DOWN")
-        dn_word = {"EUR": "EUR DOWN / USD up", "NAS": "NAS DOWN", "GOLD": "GOLD DOWN"}.get(name, f"bonds DOWN = {p.get('yld', '')} YIELD UP")
+        up_word = {"EUR": "EUR UP / USD down", "NAS": "NAS UP", "GOLD": "GOLD UP", "OIL": "OIL UP"}.get(name, f"bonds UP = {p.get('yld', '')} YIELD DOWN")
+        dn_word = {"EUR": "EUR DOWN / USD up", "NAS": "NAS DOWN", "GOLD": "GOLD DOWN", "OIL": "OIL DOWN"}.get(name, f"bonds DOWN = {p.get('yld', '')} YIELD UP")
         try:
             gwk = o[(o.expiration == weekly.exp) & (o.underlying == weekly.und)]
             rr = rr25(gwk, weekly.F, weekly.ty if False else trading_years(now, weekly.exp))
