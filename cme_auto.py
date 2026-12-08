@@ -381,7 +381,11 @@ def run(c):
         fr = defs[(defs["instrument_class"] == "F") & defs["raw_symbol"].astype(str).str.match(rf"^{p['root']}[FGHJKMNQUVXZ]\d$")]
         px = fset.reindex(fr.index).dropna()
         if len(px):
-            ref[name] = float(px.loc[pd.to_datetime(fr.loc[px.index, "expiration"], utc=True).idxmin()]) if False else float(px.median())
+            if name == "OIL":
+                # crude has 100+ listed months on a sloped curve → the median sits far from price; use the front month
+                ref[name] = float(px.loc[pd.to_datetime(fr.loc[px.index, "expiration"], utc=True).idxmin()])
+            else:
+                ref[name] = float(px.median())
     # 2) only options near price and inside the expiry window
     BAND = {"EUR": 0.05, "NAS": 0.12, "GOLD": 0.12, "ZT": 0.02, "ZN": 0.05, "OIL": 0.12}
     exp_ = pd.to_datetime(defs["expiration"], utc=True)
