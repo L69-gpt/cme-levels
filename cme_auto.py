@@ -164,6 +164,19 @@ def rr25(g, F, T):
         return None
     return (ivc[2] - ivp[2]) * 100
 
+def pick_levels(g, F0, n=3):
+    """Walls on the right side of price (call wall ABOVE, put wall BELOW; falls back to the
+    overall biggest if nothing on that side) and ±γ lists that skip strikes already used."""
+    up, dn = g[g.index > F0], g[g.index < F0]
+    call = up.c.idxmax() if len(up) and up.c.max() > 0 else g.c.idxmax()
+    put = dn.p.idxmin() if len(dn) and dn.p.min() < 0 else g.p.idxmin()
+    used = {call, put}
+    pos = [k for k in g.sort_values("net", ascending=False).index if k not in used and g.loc[k, "net"] > 0][:n]
+    used |= set(pos)
+    neg = [k for k in g.sort_values("net").index if k not in used and g.loc[k, "net"] < 0][:n]
+    return call, put, pos, neg
+
+
 def flows(o, vmap, mult_unused=None):
     """Dealer hedge flow in contracts (dealers long calls / short puts):
        vanna: if implied vol FALLS 1 point; charm: per trading day that passes."""
@@ -513,12 +526,20 @@ def run(c):
         big = tod.groupby("strike_price").oi.sum().sort_values(ascending=False).head(3) if len(tod) else pd.Series(dtype=float)
         exp_txt = ("EXP " + " ".join(f"{k:.{d}f}" for k in big.index) + f" @{(tod.expiration.min() + pd.Timedelta(hours=4)):%Y-%m-%dT%H:%M}") if len(big) else ""
         f = lambda x: f"{x:.{d}f}"
-        pos = g.sort_values("net", ascending=False).head(3).index
-        neg = g.sort_values("net").head(3).index
+        callW, putW, pos, neg = pick_levels(g, F0)
+        # 0DTE set: only options expiring in the next 24h (flip + walls from today's expiry alone)
+        g0, fl0, tot0 = gex(tod) if len(tod) else (None, [], None)
+        z_txt = ""
+        lv0 = {}
+        if g0 is not None and len(g0):
+            c0, p0_, _, _ = pick_levels(g0, F0)
+            z_txt = "; ".join(x for x in [("FLIP0 " + f(fl0[0])) if fl0 else "", "CALL0 " + f(c0), "PUT0 " + f(p0_)] if x)
+            lv0 = {"FLIP0": [float(fl0[0])] if fl0 else [], "CALL0": [float(c0)], "PUT0": [float(p0_)]}
         paste = "; ".join(x for x in [
             ("FLIP " + " ".join(f(x) for x in flips)) if flips else "",
-            "PUT " + f(g.p.idxmin()), "CALL " + f(g.c.idxmax()),
-            "POS " + " ".join(f(x) for x in pos), "NEG " + " ".join(f(x) for x in neg),
+            "PUT " + f(putW), "CALL " + f(callW),
+            ("POS " + " ".join(f(x) for x in pos)) if pos else "", ("NEG " + " ".join(f(x) for x in neg)) if neg else "",
+            z_txt,
             f"VOLD {front.vol*100:.2f}", f"VOLW {volw:.2f}", f"VOLM {volm:.2f}", exp_txt, f"FUT {tv}"] if x)
         sd_ = fut.loc[front.und, "sdate"] if front.und in fut.index else None
         say(f"\n— {name}" + (f" = {p['yld']} note futures, levels show on the {'US02Y' if name == 'ZT' else 'US10Y'} chart" if "dur" in p else "") + f" (futures {front.und} settle {F0:.{d}f}" + (f" from {sd_:%a %d %b}" if sd_ is not None and not pd.isna(sd_) else "") + " · levels in futures prices, indicator converts them live)")
@@ -561,8 +582,8 @@ def run(c):
             say(cl)
         try:
             reg = "+" if tot(F0) > 0 else "−"
-            lv = {"FLIP": [float(x) for x in flips], "PUT": [float(g.p.idxmin())], "CALL": [float(g.c.idxmax())],
-                  "POS": [float(x) for x in pos], "NEG": [float(x) for x in neg], "EXP": [float(x) for x in big.index]}
+            lv = {"FLIP": [float(x) for x in flips], "PUT": [float(putW)], "CALL": [float(callW)],
+                  "POS": [float(x) for x in pos], "NEG": [float(x) for x in neg], "EXP": [float(x) for x in big.index], **lv0}
             log_levels(state, name, now, lv, F0 * front.vol / math.sqrt(252), reg,
                        tod.expiration.min().isoformat() if len(big) else None)
             sl = score_line(state, name)
@@ -571,11 +592,15 @@ def run(c):
         except Exception as e_:
             print("scorecard log failed:", e_)
         say("PASTE:\n" + paste)
+        if g0 is not None and len(g0):
+            say(f"0DTE (expiring {tod.expiration.min() + pd.Timedelta(hours=4):%H:%M} MU): gamma {'POSITIVE' if tot0(F0) > 0 else 'NEGATIVE'}"
+                + (f", flip {f(fl0[0])}" if fl0 else "") + f", call wall {f(c0)}, put wall {f(p0_)}")
         if gw is not None:
+            wc, wp, wpos, _ = pick_levels(gw, F0)
             say(f"This week only (to {weekly.exp:%a %d %b}): " + "; ".join(x for x in [
                 ("FLIP " + " ".join(f(x) for x in flw)) if flw else "",
-                "PUT " + f(gw.p.idxmin()), "CALL " + f(gw.c.idxmax()),
-                "POS " + " ".join(f(x) for x in gw.sort_values("net", ascending=False).head(3).index), f"FUT {tv}"] if x))
+                "PUT " + f(wp), "CALL " + f(wc),
+                ("POS " + " ".join(f(x) for x in wpos)) if wpos else "", f"FUT {tv}"] if x))
     json.dump(state, open("state.json", "w"), indent=1)
 
 def save_state(state):
