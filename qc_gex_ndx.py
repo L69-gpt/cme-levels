@@ -101,9 +101,9 @@ class GexExportNDX(QCAlgorithm):
             parts.append("NEG " + " ".join(f(x) for x in neg))
         parts.append("REG " + ("+" if tot(S) > 0 else "-"))
         parts.append("FUT NASDAQ:NDX")
-        self.lines.append(f"{self.time:%Y-%m-%d} " + "; ".join(parts))
+        line = f"{self.time:%Y-%m-%d} " + "; ".join(parts)
+        self.lines.append(line)
+        self.log("GEX " + line)
 
     def on_end_of_algorithm(self):
         self.debug(f"saved {len(self.lines)} days")
-        for i in range(0, len(self.lines), 20):
-            self.log("\n".join(self.lines[i:i + 20]))
