@@ -1,0 +1,46 @@
+name: GEX backfill (NAS history)
+on:
+  # manual only: Actions tab → "GEX backfill (NAS history)" → Run workflow
+  workflow_dispatch:
+    inputs:
+      start:
+        description: "First day (YYYY-MM-DD)"
+        default: "2023-01-01"
+      end:
+        description: "Last day (YYYY-MM-DD)"
+        default: "2026-12-12"
+      max_cost:
+        description: "Stop before downloading if the price is above this (USD)"
+        default: "50"
+permissions:
+  contents: write
+jobs:
+  backfill:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install databento pandas numpy requests
+      - name: Backfill
+        env:
+          DATABENTO_API_KEY: ${{ secrets.DATABENTO_API_KEY }}
+          START: ${{ github.event.inputs.start }}
+          END: ${{ github.event.inputs.end }}
+          MAX_COST: ${{ github.event.inputs.max_cost }}
+        run: python gex_backfill.py
+      - name: Save gex_history files
+        if: always()
+        run: |
+          git config user.name "cme-bot"; git config user.email "bot@users.noreply.github.com"
+          git pull --rebase || true
+          git add gex_history.csv gex_history.txt 2>/dev/null; git commit -m "backfill: NAS GEX history" && git push || echo "nothing to commit"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gex-history
+          path: |
+            gex_history.csv
+            gex_history.txt
