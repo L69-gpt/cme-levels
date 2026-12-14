@@ -50,15 +50,16 @@ jobs:
         run: |
           git config user.name "cme-bot"; git config user.email "bot@users.noreply.github.com"
           [ -f gex_history.csv ] || { echo "no results to save"; exit 0; }
-          mkdir -p /tmp/out && mv gex_history.csv gex_history.txt /tmp/out/
+          SUF=""; [ "${START:0:4}" != "2026" ] && SUF="_${START}_${END}"
+          mkdir -p /tmp/out && mv gex_history.csv /tmp/out/gex_history$SUF.csv && mv gex_history.txt /tmp/out/gex_history$SUF.txt
           git pull --rebase || true
-          cp /tmp/out/gex_history.* .
-          git add gex_history.csv gex_history.txt; git commit -m "backfill: NAS GEX history $START → $END" && git push || echo "nothing to commit"
+          cp /tmp/out/gex_history* .
+          git add gex_history$SUF.csv gex_history$SUF.txt; git commit -m "backfill: NAS GEX history $START → $END" && git push || echo "nothing to commit"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: gex-history
           path: |
-            gex_history.csv
-            gex_history.txt
+            gex_history*.csv
+            gex_history*.txt
           if-no-files-found: ignore
