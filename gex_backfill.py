@@ -66,7 +66,8 @@ def main():
     prods = json.load(open("products.json"))[NAME]
     parents = [f"{a}.OPT" for a in prods] + [f"{P['root']}.FUT"]
     # Data must start a little before START so the first days have OI / settlements and listings
-    d0 = START - pd.Timedelta(days=45)
+    # definitions are re-sent every session and OI/settlements are looked up 5 days back → a 7-day lead-in is enough
+    d0 = START - pd.Timedelta(days=int(os.environ.get("LEAD_DAYS", "7")))
     reqs = []
     for schema in ("definition", "statistics"):
         for (a, b) in months(d0, END + pd.Timedelta(days=1)):
