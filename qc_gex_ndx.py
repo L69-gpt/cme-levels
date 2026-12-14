@@ -103,7 +103,15 @@ class GexExportNDX(QCAlgorithm):
         parts.append("FUT NASDAQ:NDX")
         line = f"{self.time:%Y-%m-%d} " + "; ".join(parts)
         self.lines.append(line)
-        self.log("GEX " + line)
+        if flips:
+            self.plot("GEX", "Flip", float(flips[0]))
+        self.plot("GEX", "Put", float(put))
+        self.plot("GEX", "Call", float(call))
+        self.plot("GEX", "Reg", 1 if tot(S) > 0 else -1)
+        if pos:
+            self.plot("GEX", "Pos", float(pos[0]))
+        if neg:
+            self.plot("GEX", "Neg", float(neg[0]))
 
     def on_end_of_algorithm(self):
         self.debug(f"saved {len(self.lines)} days")
