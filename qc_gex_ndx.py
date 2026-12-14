@@ -65,6 +65,15 @@ class GexExportNDX(QCAlgorithm):
         K, is_call, oi, iv, T = K[m], is_call[m], oi[m], iv[m], np.maximum(T[m], 1 / 365)
         if len(K) < 20:
             return
+        # bot-style: one flat vol per expiry (ATM implied vol), not the per-strike smile
+        if self.get_parameter("flatvol") != "0":
+            ivf = iv.copy()
+            for t in np.unique(T):
+                mt = T == t
+                j = np.argmin(np.abs(K[mt] - S))
+                atm = K[mt][j]
+                ivf[mt] = float(np.median(iv[mt][K[mt] == atm]))
+            iv = ivf
         W = np.where(is_call, oi, -oi)
         sq = iv * np.sqrt(T)
 
