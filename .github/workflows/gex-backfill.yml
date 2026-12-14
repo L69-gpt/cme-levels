@@ -44,11 +44,16 @@ jobs:
           key: gexcache-${{ github.run_id }}
       - name: Save gex_history files
         if: always()
+        env:
+          START: ${{ github.event.inputs.start }}
+          END: ${{ github.event.inputs.end }}
         run: |
           git config user.name "cme-bot"; git config user.email "bot@users.noreply.github.com"
-          git pull --rebase || true
           [ -f gex_history.csv ] || { echo "no results to save"; exit 0; }
-          git add gex_history.csv gex_history.txt; git commit -m "backfill: NAS GEX history" && git push || echo "nothing to commit"
+          mkdir -p /tmp/out && mv gex_history.csv gex_history.txt /tmp/out/
+          git pull --rebase || true
+          cp /tmp/out/gex_history.* .
+          git add gex_history.csv gex_history.txt; git commit -m "backfill: NAS GEX history $START → $END" && git push || echo "nothing to commit"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -56,3 +61,4 @@ jobs:
           path: |
             gex_history.csv
             gex_history.txt
+          if-no-files-found: ignore
