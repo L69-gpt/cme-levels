@@ -32,6 +32,18 @@ def client():
     return db.Historical(k)
 
 
+CACHE = "gexcache"
+
+
+def cfile(kw):
+    tag = "-".join(x.replace(".", "") for x in kw["symbols"])
+    return os.path.join(CACHE, f"{kw['schema']}_{kw['start']:%Y%m%d}_{kw['end']:%Y%m%d}_{tag}.parquet")
+
+
+def cached(kw):
+    return os.path.exists(cfile(kw)) or os.path.exists(cfile(kw) + ".empty")
+
+
 def months(a, b):
     out, cur = [], a.normalize().replace(day=1)
     while cur < b:
@@ -62,8 +74,11 @@ def main():
                 reqs.append(dict(schema=schema, symbols=grp, stype_in="parent", start=a, end=b))
 
     # 1) price everything first
+    os.makedirs(CACHE, exist_ok=True)
     total, ok = 0.0, []
     def price(kw):
+        if cached(kw):
+            return 0.0                      # already downloaded in an earlier run → free
         return retry(lambda: c.metadata.get_cost(dataset=DATASET, **kw), "cost")
     for kw in reqs:
         try:
@@ -76,6 +91,7 @@ def main():
                     total += price(k1); ok.append(k1)
                 except db.BentoClientError as e:
                     print(f"skip {kw['schema']} {sym} {kw['start']:%Y-%m}: {str(e)[:80]}")
+    print(f"[cache] {sum(cached(k) for k in ok)} of {len(ok)} chunks already downloaded (free)")
     print(f"[cost] TOTAL for {len(ok)} requests: ${total:.2f} (cap ${MAX_COST:.0f})")
     if total > MAX_COST:
         sys.exit(f"Stopped: backfill would cost ${total:.2f} (> MAX_COST ${MAX_COST}). Raise MAX_COST or shorten START.")
@@ -84,18 +100,31 @@ def main():
     defs, stats = [], []
     tmp = tempfile.mkdtemp()
     for i, kw in enumerate(ok):
+        cf = cfile(kw)
+        if os.path.exists(cf + ".empty"):
+            continue
+        if os.path.exists(cf):
+            (defs if kw["schema"] == "definition" else stats).append(pd.read_parquet(cf))
+            print(f"{i + 1}/{len(ok)} {kw['schema']} {kw['start']:%Y-%m} {kw['symbols']} (cached)")
+            continue
         path = os.path.join(tmp, "chunk.dbn")
+
+        def dl():
+            if os.path.exists(path):
+                os.remove(path)             # a dropped stream leaves a partial file behind
+            return c.timeseries.get_range(dataset=DATASET, path=path, **kw)
         try:
-            retry(lambda: c.timeseries.get_range(dataset=DATASET, path=path, **kw), "get_range")
+            retry(dl, "get_range")
         except db.BentoClientError as e:
             print(f"skip {kw['schema']} {kw['symbols']}: {str(e)[:90]}")
             continue
+        part = []
         store = db.DBNStore.from_file(path)
         for arr in store.to_ndarray(count=2_000_000):
             if len(arr) == 0:
                 continue
             if kw["schema"] == "definition":
-                defs.append(pd.DataFrame({
+                part.append(pd.DataFrame({
                     "iid": arr["instrument_id"].astype(np.int64),
                     "ts": arr["ts_recv"].astype(np.int64),
                     "sym": [s_(x) for x in arr["raw_symbol"]],
@@ -108,7 +137,7 @@ def main():
             else:
                 m = np.isin(arr["stat_type"], (3, 9))
                 a = arr[m]
-                stats.append(pd.DataFrame({
+                part.append(pd.DataFrame({
                     "ts": a["ts_recv"].astype(np.int64),
                     "ref": a["ts_ref"].astype(np.int64),
                     "iid": a["instrument_id"].astype(np.int64),
@@ -117,6 +146,12 @@ def main():
                     "qty": a["quantity"].astype(np.float64),
                 }))
         os.remove(path)
+        if part:
+            df = pd.concat(part)
+            df.to_parquet(cf)                   # saved → a later run will not pay for this chunk again
+            (defs if kw["schema"] == "definition" else stats).append(df)
+        else:
+            open(cf + ".empty", "w").close()
         print(f"{i + 1}/{len(ok)} {kw['schema']} {kw['start']:%Y-%m} {kw['symbols']}")
 
     # instrument ids can be recycled by CME years later → keep one row per (id, symbol); only one is active on a given day
