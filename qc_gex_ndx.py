@@ -104,8 +104,6 @@ class GexExportNDX(QCAlgorithm):
         self.lines.append(f"{self.time:%Y-%m-%d} " + "; ".join(parts))
 
     def on_end_of_algorithm(self):
-        txt = "\n".join(self.lines)
-        self.object_store.save(f"gex_ndx_{self.year}.txt", txt)
         self.debug(f"saved {len(self.lines)} days")
         for i in range(0, len(self.lines), 20):
             self.log("\n".join(self.lines[i:i + 20]))
