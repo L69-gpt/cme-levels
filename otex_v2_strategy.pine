@@ -1,0 +1,459 @@
+//@version=6
+// ============================================================================
+//  Luv OTEX v2 — OTE + GEX as a STRATEGY (Deep Backtesting works)
+//  Same engine as the "Luv OTEX · OTE + GEX" indicator, plus the video author's rules
+//  as on/off switches (group 6):
+//    • Range must start with a liquidity sweep
+//    • Range must start from a rejection: PDA (wick / FVG) and/or a call-put wall
+//    • Flip only (the author's favourite level)
+//    • 88.2% level, only when a GEX level sits there
+//    • Skip when price is already stretched into a wall
+//  Trades the OTEX system (GEX level inside the OTE zone, limit at the level).
+//  The scorecard (bottom right) also shows "OTE only" as a control.
+//  Paste the dated level history (e.g. gex_history_2026_all_levels.txt) into group 3.
+// ============================================================================
+strategy("Luv OTEX v2 (strategy)", shorttitle = "OTEX v2", overlay = true, initial_capital = 100000,
+     default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 0,
+     commission_type = strategy.commission.cash_per_contract, commission_value = 2.5, slippage = 1,
+     margin_long = 5, margin_short = 5, max_bars_back = 1000, max_boxes_count = 300, max_labels_count = 300)
+
+// ---------------------------------------------------------------- inputs
+gS = "1 · Swings & OTE"
+pivLen   = input.int(5, "Swing strength (bars each side)", minval = 2, group = gS)
+minLeg   = input.float(3.0, "Min leg size (× ATR)", minval = 0.5, step = 0.5, group = gS)
+maxLegBr = input.int(300, "Max bars in a leg", minval = 10, group = gS)
+needBOS  = input.bool(true, "Leg must break the prior swing (BOS)", group = gS)
+fibA     = input.float(0.62, "OTE top", step = 0.005, group = gS)
+fibB     = input.float(0.705, "OTE sweet spot", step = 0.005, group = gS)
+fibC     = input.float(0.79, "OTE bottom", step = 0.005, group = gS)
+pdaMode  = input.string("None", "PDA required in the zone", options = ["None", "FVG or OB", "FVG", "OB"], group = gS)
+obLook   = input.int(10, "Order block look-back (bars)", minval = 1, group = gS)
+atrLen   = input.int(14, "ATR length", minval = 1, group = gS)
+
+gB = "2 · Bias"
+biasTF   = input.timeframe("240", "Bias timeframe", group = gB)
+biasMode = input.string("None (both ways)", "Bias method", options = ["Structure", "EMA", "None (both ways)"], group = gB)
+biasPiv  = input.int(3, "HTF swing strength", minval = 1, group = gB)
+biasEMA  = input.int(50, "HTF EMA length", minval = 2, group = gB)
+invBias  = input.bool(false, "Invert bias", group = gB)
+tradeDir = input.string("Both", "Trade direction", options = ["Both", "Longs only", "Shorts only"], group = gB)
+regime   = input.string("None", "Gamma regime", options = ["None", "Longs above flip, shorts below", "Inverse"], group = gB)
+
+gG = "3 · GEX levels"
+histStr  = input.text_area("", "Level history (one day per line)", group = gG,
+     tooltip = "One line per day: 2026-12-08 FLIP 29840; PUT 29000; CALL 30000; POS ...; NEG ...; FUT CME_MINI:NQZ2026\nLevels are futures prices; they are converted to this chart with the live futures − chart gap.")
+futOver  = input.string("", "Futures symbol for conversion (blank = FUT tag per line)", group = gG)
+kinds    = input.string("Any level", "GEX levels that count", options = ["Any level", "Flip + walls", "Support/resistance", "Flip only"], group = gG,
+     tooltip = "Support/resistance: put wall + flip for longs, call wall + flip for shorts. Flip only = the author's favourite.")
+tolMode  = input.string("ATR", "Tolerance in", options = ["ATR", "Points"], group = gG)
+tolVal   = input.float(0.25, "Tolerance around the zone", minval = 0, step = 0.05, group = gG)
+
+gE = "4 · Entry, stop, target"
+slBufAtr = input.float(0.1, "Stop buffer past the swing (× ATR)", minval = 0, step = 0.05, group = gE)
+tpMode   = input.string("Swing extreme", "Target", options = ["Swing extreme", "Next GEX level", "Call/put wall", "Extension -0.27", "Fixed R"], group = gE)
+tpR      = input.float(2.0, "Fixed R", minval = 0.1, step = 0.1, group = gE)
+minRR    = input.float(1.0, "Skip if reward:risk below", minval = 0, step = 0.1, group = gE)
+maxWait  = input.int(60, "Cancel unfilled setup after (bars)", minval = 1, group = gE)
+maxHold  = input.int(300, "Close trade after (bars)", minval = 1, group = gE)
+costPts  = input.float(1.5, "Scorecard cost per trade (points, round trip)", minval = 0, step = 0.1, group = gE)
+useSess  = input.bool(false, "Only arm setups in session", group = gE)
+sess     = input.session("0930-1130", "Session (exchange time)", group = gE)
+
+gA = "6 · Author's rules (v2)"
+needSweep = input.bool(false, "Range must start with a liquidity sweep", group = gA,
+     tooltip = "Longs: the range's swing low took out the swing low before it. Shorts: the swing high took out the one before it.")
+origin    = input.string("None", "Range must start from a rejection", options = ["None", "PDA or wall", "PDA only", "Wall only"], group = gA,
+     tooltip = "PDA = rejection wick at the swing (≥ wick %) or a fair value gap right after it. Wall = the swing sits on the put wall (longs) / call wall (shorts) or the flip.")
+wickPct   = input.float(50, "Rejection wick (% of the swing candle)", minval = 10, maxval = 90, group = gA)
+fvgBars   = input.int(5, "FVG must form within N bars after the swing", minval = 1, group = gA)
+wallTol   = input.float(0.5, "Wall rejection tolerance (× ATR)", minval = 0, step = 0.1, group = gA)
+use882    = input.bool(false, "Allow the 88.2% level when a GEX level sits there", group = gA)
+noStretch = input.bool(false, "Skip when price is stretched into a wall", group = gA,
+     tooltip = "No longs when price is already at/above the call wall, no shorts when at/below the put wall.")
+
+gV = "5 · Display"
+showZones = input.bool(true, "Show A+ zones", group = gV)
+showTable = input.bool(true, "Show scorecard", group = gV)
+
+// ---------------------------------------------------------------- HTF bias (closed HTF candles only)
+htfBias() =>
+    hph = ta.pivothigh(high, biasPiv, biasPiv)
+    hpl = ta.pivotlow(low, biasPiv, biasPiv)
+    var float lastH = na
+    var float lastL = na
+    var int st = 0
+    if not na(hph)
+        lastH := hph
+    if not na(hpl)
+        lastL := hpl
+    if not na(lastH) and close > lastH
+        st := 1
+    if not na(lastL) and close < lastL
+        st := -1
+    e = ta.ema(close, biasEMA)
+    [st, close > e ? 1 : close < e ? -1 : 0]
+[hS, hE] = request.security(syminfo.tickerid, biasTF, htfBias(), lookahead = barmerge.lookahead_off)
+rawBias = biasMode == "Structure" ? hS : biasMode == "EMA" ? hE : 0
+bias = invBias ? -rawBias : rawBias
+atr = ta.atr(atrLen)
+inSess = not useSess or not na(time(timeframe.period, sess))
+
+// ---------------------------------------------------------------- level history
+parseBot(string txt) =>
+    string t = str.upper(txt)
+    float fF = na
+    float fC = na
+    float fP = na
+    string oth = ""
+    string fut = ""
+    for tok in str.split(t, ";")
+        parts = str.split(str.trim(tok), " ")
+        if parts.size() >= 2
+            key = parts.get(0)
+            if key == "FUT"
+                fut := parts.get(1)
+            else if key == "FLIP" or key == "PUT" or key == "CALL" or key == "POS" or key == "NEG"
+                for i = 1 to parts.size() - 1
+                    v = str.tonumber(parts.get(i))
+                    if not na(v)
+                        if key == "FLIP" and na(fF)
+                            fF := v
+                        else if key == "PUT" and na(fP)
+                            fP := v
+                        else if key == "CALL" and na(fC)
+                            fC := v
+                        else
+                            oth := oth + (oth == "" ? "" : ",") + str.tostring(v)
+    [fF, fC, fP, oth, fut]
+
+var map<int, float>  mFlip = map.new<int, float>()
+var map<int, float>  mCall = map.new<int, float>()
+var map<int, float>  mPut  = map.new<int, float>()
+var map<int, string> mOth  = map.new<int, string>()
+var map<int, string> mFut  = map.new<int, string>()
+if barstate.isfirst and histStr != ""
+    for row in str.split(histStr, "\n")
+        r = str.trim(row)
+        sp = str.pos(r, " ")
+        if not na(sp) and sp > 0
+            dkf = str.tonumber(str.replace_all(str.substring(r, 0, sp), "-", ""))
+            if not na(dkf)
+                dk = int(dkf)
+                [hF, hC, hP, hO, hU] = parseBot(str.substring(r, sp + 1))
+                if not na(hF)
+                    mFlip.put(dk, hF)
+                if not na(hC)
+                    mCall.put(dk, hC)
+                if not na(hP)
+                    mPut.put(dk, hP)
+                if hO != ""
+                    mOth.put(dk, hO)
+                if hU != "" or futOver != ""
+                    mFut.put(dk, futOver != "" ? futOver : hU)
+
+dayKey = year(time, syminfo.timezone) * 10000 + month(time, syminfo.timezone) * 100 + dayofmonth(time, syminfo.timezone)
+float rawF = mFlip.contains(dayKey) ? mFlip.get(dayKey) : na
+float rawC = mCall.contains(dayKey) ? mCall.get(dayKey) : na
+float rawP = mPut.contains(dayKey) ? mPut.get(dayKey) : na
+string gOth = mOth.contains(dayKey) ? mOth.get(dayKey) : ""
+string barFut = mFut.contains(dayKey) ? mFut.get(dayKey) : ""
+
+// futures → chart conversion (live gap, smoothed)
+float futClose = na
+if barFut != ""
+    futClose := request.security(barFut, timeframe.period, close, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+var float basis = na
+var string basisSym = ""
+if barFut != basisSym
+    basis := na
+    basisSym := barFut
+if not na(futClose)
+    bNow = futClose - close
+    basis := na(basis) ? bNow : basis + 0.2 * (bNow - basis)
+float shiftNow = barFut == "" ? 0.0 : basis
+float gFlip = rawF - shiftNow
+float gCall = rawC - shiftNow
+float gPut  = rawP - shiftNow
+hasGex = not na(gFlip) or not na(gCall) or not na(gPut)
+var int gexDays = 0
+if hasGex and dayKey != nz(dayKey[1])
+    gexDays += 1
+plot(gFlip, "Gamma flip", color.new(#5b7cff, 40), 1, plot.style_linebr)
+plot(gCall, "Call wall", color.new(#f23645, 40), 1, plot.style_linebr)
+plot(gPut,  "Put wall",  color.new(#22ab94, 40), 1, plot.style_linebr)
+
+// ---------------------------------------------------------------- scorecard engine (R-based, same as the indicator)
+type Sys
+    string name
+    int    dir   = 0
+    float  ent   = na
+    float  sl    = na
+    float  tp    = na
+    int    armBar = na
+    bool   inPos = false
+    int    pDir  = 0
+    float  pEnt  = na
+    float  pSl   = na
+    float  pTp   = na
+    int    fBar  = na
+    int    n     = 0
+    int    w     = 0
+    float  gp    = 0.0
+    float  gl    = 0.0
+    float  eq    = 0.0
+    float  peak  = 0.0
+    float  mdd   = 0.0
+
+method record(Sys s, float px) =>
+    risk = math.abs(s.pEnt - s.pSl)
+    r = risk > 0 ? ((px - s.pEnt) * s.pDir - costPts) / risk : 0.0
+    s.n += 1
+    if r > 0
+        s.w += 1
+        s.gp += r
+    else
+        s.gl -= r
+    s.eq += r
+    s.peak := math.max(s.peak, s.eq)
+    s.mdd := math.max(s.mdd, s.peak - s.eq)
+    s.inPos := false
+
+method step(Sys s) =>
+    if s.inPos and bar_index > s.fBar
+        hitSL = s.pDir == 1 ? low <= s.pSl : high >= s.pSl
+        hitTP = s.pDir == 1 ? high >= s.pTp : low <= s.pTp
+        if hitSL
+            s.record(s.pDir == 1 ? math.min(open, s.pSl) : math.max(open, s.pSl))
+        else if hitTP
+            s.record(s.pDir == 1 ? math.max(open, s.pTp) : math.min(open, s.pTp))
+        else if bar_index - s.fBar >= maxHold
+            s.record(close)
+    if not s.inPos and s.dir != 0 and bar_index > s.armBar
+        d = s.dir
+        through = d == 1 ? low <= s.ent : high >= s.ent
+        gapStop = d == 1 ? open <= s.sl : open >= s.sl
+        if gapStop
+            s.dir := 0
+        else if through
+            s.inPos := true
+            s.pDir := d
+            s.pEnt := d == 1 ? math.min(open, s.ent) : math.max(open, s.ent)
+            s.pSl := s.sl
+            s.pTp := s.tp
+            s.fBar := bar_index
+            s.dir := 0
+            if d == 1 ? low <= s.pSl : high >= s.pSl
+                s.record(s.pSl)
+        if s.dir != 0
+            dead = (d == 1 ? (low <= s.sl or high >= s.tp) : (high >= s.sl or low <= s.tp)) or bar_index - s.armBar > maxWait
+            if dead
+                s.dir := 0
+
+method arm(Sys s, int d, float ent, float sl, float tp) =>
+    if not s.inPos
+        s.dir := d
+        s.ent := ent
+        s.sl := sl
+        s.tp := tp
+        s.armBar := bar_index
+
+var Sys sOTE  = Sys.new("OTE")
+var Sys sOTEX = Sys.new("OTEX")
+sOTE.step()
+sOTEX.step()
+
+tgtCalc(float e, float sl, float liq, int d, float span, float hi_, float lo_, array<float> lv, array<string> kd) =>
+    risk = math.abs(e - sl)
+    float nx = na
+    float wl = na
+    for [j, x] in lv
+        if d * (x - e) >= minRR * risk
+            if na(nx) or math.abs(x - e) < math.abs(nx - e)
+                nx := x
+            if kd.get(j) == (d == 1 ? "call" : "put")
+                wl := x
+    tpMode == "Swing extreme" ? liq : tpMode == "Next GEX level" ? (na(nx) ? liq : nx) : tpMode == "Call/put wall" ? (na(wl) ? (na(nx) ? liq : nx) : wl) : tpMode == "Extension -0.27" ? (d == 1 ? hi_ + 0.27 * span : lo_ - 0.27 * span) : e + d * tpR * risk
+
+// ---------------------------------------------------------------- swings → new legs
+ph = ta.pivothigh(high, pivLen, pivLen)
+pl = ta.pivotlow(low, pivLen, pivLen)
+var float lastPH = na
+var int   lastPHb = na
+var float prevPH = na
+var float lastPL = na
+var int   lastPLb = na
+var float prevPL = na
+int   nd  = 0
+float rHi = na
+float rLo = na
+int   rHb = na
+int   rLb = na
+bool  swept = false
+if not na(ph)
+    prevPH := lastPH
+    lastPH := ph
+    lastPHb := bar_index - pivLen
+    if not na(lastPL) and lastPLb < lastPHb and lastPHb - lastPLb <= maxLegBr and (not needBOS or (not na(prevPH) and ph > prevPH))
+        nd := 1
+        rHi := ph
+        rLo := lastPL
+        rHb := lastPHb
+        rLb := lastPLb
+        swept := not na(prevPL) and lastPL < prevPL
+if not na(pl)
+    prevPL := lastPL
+    lastPL := pl
+    lastPLb := bar_index - pivLen
+    if nd == 0 and not na(lastPH) and lastPHb < lastPLb and lastPLb - lastPHb <= maxLegBr and (not needBOS or (not na(prevPL) and pl < prevPL))
+        nd := -1
+        rHi := lastPH
+        rLo := pl
+        rHb := lastPHb
+        rLb := lastPLb
+        swept := not na(prevPH) and lastPH > prevPH
+
+if nd != 0 and inSess and rHi - rLo >= minLeg * atr and (biasMode == "None (both ways)" or bias == nd) and (not needSweep or swept)
+    d = nd
+    span = rHi - rLo
+    tol = tolMode == "ATR" ? tolVal * atr : tolVal
+    // ---- origin of the range: PDA rejection (wick / FVG) or wall rejection
+    oOff = bar_index - (d == 1 ? rLb : rHb)
+    cRng = math.max(high[oOff] - low[oOff], syminfo.mintick)
+    wickOk = d == 1 ? (math.min(open[oOff], close[oOff]) - low[oOff]) / cRng * 100 >= wickPct : (high[oOff] - math.max(open[oOff], close[oOff])) / cRng * 100 >= wickPct
+    bool fvgOk = false
+    lastK = math.max(oOff - fvgBars, 0)
+    if oOff - 2 >= lastK
+        for k = oOff - 2 to lastK
+            if d == 1 ? low[k] > high[k + 2] : high[k] < low[k + 2]
+                fvgOk := true
+    pdaOrigin = wickOk or fvgOk
+    wTol = wallTol * atr
+    swingPx = d == 1 ? rLo : rHi
+    wallOrigin = (d == 1 ? (not na(gPut) and math.abs(swingPx - gPut) <= wTol) : (not na(gCall) and math.abs(swingPx - gCall) <= wTol)) or (not na(gFlip) and math.abs(swingPx - gFlip) <= wTol)
+    originOk = origin == "None" ? true : origin == "PDA or wall" ? (pdaOrigin or wallOrigin) : origin == "PDA only" ? pdaOrigin : wallOrigin
+    stretched = noStretch and (d == 1 ? (not na(gCall) and close >= gCall - tol) : (not na(gPut) and close <= gPut + tol))
+    f1 = d == 1 ? rHi - fibA * span : rLo + fibA * span
+    f2 = d == 1 ? rHi - fibB * span : rLo + fibB * span
+    f3 = d == 1 ? rHi - fibC * span : rLo + fibC * span
+    f4 = d == 1 ? rHi - 0.882 * span : rLo + 0.882 * span
+    zt = math.max(f1, f3)
+    zb = math.min(f1, f3)
+    bool zoneOk = true
+    if pdaMode != "None"
+        float fT = na
+        float fB = na
+        float best = 0.0
+        sOff = bar_index - (d == 1 ? rHb : rLb)
+        eOff = bar_index - (d == 1 ? rLb : rHb)
+        if pdaMode != "OB" and eOff - 2 >= sOff
+            for k = sOff to eOff - 2
+                vT = d == 1 ? low[k] : low[k + 2]
+                vB = d == 1 ? high[k + 2] : high[k]
+                if vT > vB
+                    ov = math.min(vT, zt) - math.max(vB, zb)
+                    if ov > best
+                        best := ov
+                        fT := vT
+                        fB := vB
+        float oT = na
+        float oB = na
+        if pdaMode != "FVG" and na(fT)
+            ls = d == 1 ? bar_index - rLb : bar_index - rHb
+            for k = ls to ls + obLook
+                if (d == 1 and close[k] < open[k]) or (d == -1 and close[k] > open[k])
+                    oT := high[k]
+                    oB := low[k]
+                    break
+        pT = not na(fT) ? fT : oT
+        pB = not na(fT) ? fB : oB
+        if na(pT) or math.min(zt, pT) <= math.max(zb, pB)
+            zoneOk := false
+        else
+            zt := math.min(zt, pT)
+            zb := math.max(zb, pB)
+    if zoneOk
+        lv = array.new<float>()
+        kd = array.new<string>()
+        if not na(gFlip)
+            lv.push(gFlip)
+            kd.push("flip")
+        if not na(gCall)
+            lv.push(gCall)
+            kd.push("call")
+        if not na(gPut)
+            lv.push(gPut)
+            kd.push("put")
+        if gOth != ""
+            for sv in str.split(gOth, ",")
+                fv = str.tonumber(str.trim(sv)) - shiftNow
+                if not na(fv)
+                    lv.push(fv)
+                    kd.push("level")
+        // 88.2% extension of the zone (only counts if a GEX level sits in that extra part)
+        zbX = use882 ? math.min(zb, f4) : zb
+        ztX = use882 ? math.max(zt, f4) : zt
+        float gIn = na
+        for [j, x] in lv
+            kOk = kinds == "Any level" ? true : kinds == "Flip only" ? kd.get(j) == "flip" : kinds == "Flip + walls" ? kd.get(j) != "level" : d == 1 ? (kd.get(j) == "put" or kd.get(j) == "flip") : (kd.get(j) == "call" or kd.get(j) == "flip")
+            if kOk and x >= zbX - tol and x <= ztX + tol
+                if na(gIn) or math.abs(x - f2) < math.abs(gIn - f2)
+                    gIn := x
+        regOk = regime == "None" ? true : na(gFlip) ? false : (regime == "Inverse" ? -(close > gFlip ? 1 : -1) : (close > gFlip ? 1 : -1)) == d
+        sl = d == 1 ? rLo - slBufAtr * atr : rHi + slBufAtr * atr
+        liq = d == 1 ? rHi : rLo
+        eOTE = f2 <= zt and f2 >= zb ? f2 : (zt + zb) / 2
+        tOTE = tgtCalc(eOTE, sl, liq, d, span, rHi, rLo, lv, kd)
+        if math.abs(eOTE - sl) > 0 and math.abs(tOTE - eOTE) / math.abs(eOTE - sl) >= minRR
+            sOTE.arm(d, eOTE, sl, tOTE)
+        aPlus = not na(gIn) and regOk and originOk and not stretched
+        if aPlus
+            eX = math.max(zbX, math.min(ztX, gIn))
+            if d * (eX - sl) > 0
+                tX = tgtCalc(eX, sl, liq, d, span, rHi, rLo, lv, kd)
+                if math.abs(tX - eX) / math.abs(eX - sl) >= minRR
+                    sOTEX.arm(d, eX, sl, tX)
+                    if showZones
+                        box.new(d == 1 ? rLb : rHb, ztX, bar_index + 15, zbX, border_color = color.yellow, bgcolor = color.new(color.yellow, 80))
+
+// ---------------------------------------------------------------- strategy orders = the OTEX system
+var int entBar = na
+if strategy.position_size != 0 and strategy.position_size[1] == 0
+    entBar := bar_index
+if strategy.position_size != 0 and bar_index - entBar >= maxHold
+    strategy.close_all(comment = "time")
+if strategy.position_size == 0
+    if sOTEX.dir == 1 and tradeDir != "Shorts only"
+        strategy.cancel("XS")
+        strategy.entry("XL", strategy.long, limit = sOTEX.ent)
+        strategy.exit("XLx", "XL", stop = sOTEX.sl, limit = sOTEX.tp)
+    else if sOTEX.dir == -1 and tradeDir != "Longs only"
+        strategy.cancel("XL")
+        strategy.entry("XS", strategy.short, limit = sOTEX.ent)
+        strategy.exit("XSx", "XS", stop = sOTEX.sl, limit = sOTEX.tp)
+    else
+        strategy.cancel("XL")
+        strategy.cancel("XS")
+
+// ---------------------------------------------------------------- scorecard
+var table tb = table.new(position.bottom_right, 7, 4, bgcolor = color.new(color.black, 15), border_width = 1)
+scoreRow(int r, Sys s) =>
+    pf = s.gl > 0 ? s.gp / s.gl : na
+    col = s.eq > 0 ? color.lime : s.eq < 0 ? color.red : color.gray
+    table.cell(tb, 0, r, s.name == "OTE" ? "OTE only" : "OTEX v2", text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(tb, 1, r, str.tostring(s.n), text_color = color.white, text_size = size.small)
+    table.cell(tb, 2, r, s.n > 0 ? str.tostring(100.0 * s.w / s.n, "#") + "%" : "-", text_color = color.white, text_size = size.small)
+    table.cell(tb, 3, r, na(pf) ? "-" : str.tostring(pf, "0.00"), text_color = na(pf) ? color.gray : pf >= 1 ? color.lime : color.red, text_size = size.small)
+    table.cell(tb, 4, r, s.n > 0 ? str.tostring(s.eq / s.n, "0.00") + "R" : "-", text_color = col, text_size = size.small)
+    table.cell(tb, 5, r, str.tostring(s.eq, "0.0") + "R", text_color = col, text_size = size.small)
+    table.cell(tb, 6, r, "-" + str.tostring(s.mdd, "0.0") + "R", text_color = color.orange, text_size = size.small)
+if showTable and barstate.islast
+    hdr = array.from("System", "Trades", "Win %", "PF", "Avg", "Total", "Max DD")
+    for [j, h] in hdr
+        table.cell(tb, j, 0, h, text_color = color.yellow, text_size = size.small)
+    scoreRow(1, sOTE)
+    scoreRow(2, sOTEX)
+    table.cell(tb, 0, 3, "Days with GEX levels: " + str.tostring(gexDays) + " · cost " + str.tostring(costPts) + " pts/trade", text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
+    var bool merged = false
+    if not merged
+        table.merge_cells(tb, 0, 3, 6, 3)
+        merged := true
