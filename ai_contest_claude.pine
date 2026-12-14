@@ -6,7 +6,7 @@
 // Stop: 0.5% of price (yen legs) / 1% (euro). Size: fixed lots. Costs set in Properties (commission per order + slippage ticks).
 strategy("AI contest Claude clock", shorttitle = "AI Claude", overlay = true, initial_capital = 100000,
      default_qty_type = strategy.fixed, default_qty_value = 100000, pyramiding = 0,
-     commission_type = strategy.commission.cash_per_order, commission_value = 3.5, slippage = 3)
+     commission_type = strategy.commission.cash_per_order, commission_value = 3.5, slippage = 3, margin_long = 3, margin_short = 3)
 
 mode   = input.string("Auto (by symbol)", "Mode", options = ["Auto (by symbol)", "USDJPY Gotobi", "EURUSD London short"])
 useL   = input.bool(true, "Gotobi: long leg 09:30-09:55")
