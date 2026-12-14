@@ -1,0 +1,64 @@
+//@version=6
+// AI contest — "Claude" clock strategy, rebuilt for a realistic-cost test on 5-minute charts.
+// USDJPY (Gotobi): on the 5/10/15/20/25/30 (weekend -> prior Friday, no Feb 30): long 09:30-09:55 Tokyo, short 09:55-10:30 Tokyo.
+// EURUSD: every weekday short 09:00-13:00 London.
+// Orders are sent on the bar before so they fill at the exact minute (5m chart).
+// Stop: 0.5% of price (yen legs) / 1% (euro). Size: fixed lots. Costs set in Properties (commission per order + slippage ticks).
+strategy("AI contest Claude clock", shorttitle = "AI Claude", overlay = true, initial_capital = 100000,
+     default_qty_type = strategy.fixed, default_qty_value = 100000, pyramiding = 0,
+     commission_type = strategy.commission.cash_per_order, commission_value = 3.5, slippage = 3)
+
+mode   = input.string("Auto (by symbol)", "Mode", options = ["Auto (by symbol)", "USDJPY Gotobi", "EURUSD London short"])
+useL   = input.bool(true, "Gotobi: long leg 09:30-09:55")
+useS   = input.bool(true, "Gotobi: short leg 09:55-10:30")
+lotsU  = input.float(100000, "Units per trade")
+
+isJPY = mode == "USDJPY Gotobi" or (mode == "Auto (by symbol)" and str.contains(syminfo.ticker, "JPY"))
+
+tkH = hour(time, "Asia/Tokyo")
+tkM = minute(time, "Asia/Tokyo")
+tkD = dayofmonth(time, "Asia/Tokyo")
+tkMo = month(time, "Asia/Tokyo")
+tkW = dayofweek(time, "Asia/Tokyo")
+tkY = year(time, "Asia/Tokyo")
+
+// is today a Gotobi trading day (target day, or the Friday before a weekend target)
+isTarget(d, mo) => (d % 5 == 0) and d <= 30 and not (mo == 2 and d == 30)
+dim(y, mo) => mo == 2 ? ((y % 4 == 0 and y % 100 != 0) or y % 400 == 0 ? 29 : 28) : (mo == 4 or mo == 6 or mo == 9 or mo == 11) ? 30 : 31
+gotobiToday() =>
+    bool g = false
+    if tkW >= dayofweek.monday and tkW <= dayofweek.friday
+        g := isTarget(tkD, tkMo)
+        if tkW == dayofweek.friday
+            for k = 1 to 2
+                dd = tkD + k
+                if dd <= dim(tkY, tkMo) and isTarget(dd, tkMo)
+                    g := true
+    g
+
+ldH = hour(time, "Europe/London")
+ldM = minute(time, "Europe/London")
+ldW = dayofweek(time, "Europe/London")
+
+hm(h, m) => h * 100 + m
+tTk = hm(tkH, tkM)
+tLd = hm(ldH, ldM)
+
+if isJPY
+    g = gotobiToday()
+    if g and tTk == 925 and useL
+        strategy.entry("GL", strategy.long, qty = lotsU)
+        strategy.exit("GLx", "GL", stop = close * (1 - 0.005))
+    if tTk == 950
+        strategy.close("GL", comment = "fix")
+        if g and useS
+            strategy.entry("GS", strategy.short, qty = lotsU)
+            strategy.exit("GSx", "GS", stop = close * (1 + 0.005))
+    if tTk == 1025
+        strategy.close("GS", comment = "10:30")
+else
+    if ldW >= dayofweek.monday and ldW <= dayofweek.friday and tLd == 855
+        strategy.entry("ES", strategy.short, qty = lotsU)
+        strategy.exit("ESx", "ES", stop = close * 1.01)
+    if tLd == 1255
+        strategy.close("ES", comment = "13:00")

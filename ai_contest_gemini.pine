@@ -1,0 +1,28 @@
+//@version=6
+// AI contest — "Gemini" daily dip-buy (IBS) rebuilt. Index: buy at the close when the close is in the bottom fifth of the day's range;
+// sell at the close when the close is in the upper half, or after 2 days. Gold mode: buy after a close in the TOP fifth (momentum).
+// Emergency stop 2.5 x ATR20. Risk-based size so results compare across markets.
+strategy("AI contest Gemini dip", shorttitle = "AI Gemini", overlay = true, initial_capital = 100000,
+     default_qty_type = strategy.percent_of_equity, default_qty_value = 100, pyramiding = 0, process_orders_on_close = true,
+     commission_type = strategy.commission.percent, commission_value = 0.005, slippage = 1, margin_long = 5, margin_short = 5)
+
+mode    = input.string("Dip (index)", "Mode", options = ["Dip (index)", "Momentum (gold)"])
+entZone = input.float(0.2, "Entry zone (fraction of range)", step = 0.05)
+maxDays = input.int(2, "Max hold (days)", minval = 1)
+stopA   = input.float(2.5, "Emergency stop (× ATR20)", step = 0.5)
+expo    = input.float(100, "Exposure % of equity", step = 10)
+
+rng = high - low
+ibs = rng > 0 ? (close - low) / rng : 0.5
+atr = ta.atr(20)
+sig = mode == "Dip (index)" ? ibs <= entZone : ibs >= 1 - entZone
+
+var int eb = na
+if strategy.position_size == 0 and sig
+    q = strategy.equity * expo / 100 / (close * syminfo.pointvalue)
+    strategy.entry("L", strategy.long, qty = q)
+    eb := bar_index
+if strategy.position_size > 0
+    strategy.exit("Lx", "L", stop = strategy.position_avg_price - stopA * atr)
+    if bar_index > eb and (ibs >= 0.5 or bar_index - eb >= maxDays)
+        strategy.close("L")
