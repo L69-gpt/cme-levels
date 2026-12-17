@@ -25,6 +25,7 @@ PRODUCTS = {
 GEX_DAYS = 35           # expiries inside this window count for GEX
 MAX_COST = float(os.environ.get("MAX_COST", "3"))
 OUT = []
+MT5 = []   # rows for mt5_levels.csv (read by the MT5 EAs)
 
 def say(s=""):
     print(s)
@@ -131,6 +132,29 @@ def spot_basis(name, fut_last):
     except Exception as e:
         print("spot fetch failed:", e)
     return 0.0, "none (levels in FUTURES prices)"
+
+def cash_basis(name, F0, sdate):
+    """Futures settle minus the cash index close on the same day (for MT5 cash CFDs like US100)."""
+    try:
+        import yfinance as yf
+        d = pd.Timestamp(sdate).tz_convert("America/New_York").date() if sdate is not None and not pd.isna(sdate) else None
+        for s in PRODUCTS[name]["spot"]:
+            h = yf.Ticker(s).history(period="10d", interval="1d")
+            if not len(h):
+                continue
+            h.index = pd.to_datetime(h.index).date
+            if d is not None and d in h.index:
+                return F0 - float(h.loc[d, "Close"]), float(h.loc[d, "Close"])
+            return F0 - float(h["Close"].iloc[-1]), float(h["Close"].iloc[-1])
+    except Exception as e:
+        print("cash basis failed:", e)
+    return None, None
+
+def write_mt5():
+    if not MT5:
+        return
+    hdr = "product,run_utc,settle_date,futures,fut_settle,cash_close,basis,gamma,flip,flip2,put,call,flip0,flip_cash,put_cash,call_cash"
+    open("mt5_levels.csv", "w").write(hdr + "\n" + "\n".join(MT5) + "\n")
 
 # ───────── Skew / term / vanna / charm ─────────
 phi = lambda x: math.exp(-0.5 * x * x) / math.sqrt(2 * math.pi)
@@ -592,6 +616,18 @@ def run(c):
         except Exception as e_:
             print("scorecard log failed:", e_)
         say("PASTE:\n" + paste)
+        try:
+            bs, cc = cash_basis(name, F0, sd_)
+            fx = lambda v: "" if v is None else f"{v:.{d}f}"
+            cash = lambda v: "" if (v is None or bs is None) else f"{v - bs:.{d}f}"
+            fl1 = flips[0] if flips else None
+            fl2 = flips[1] if len(flips) > 1 else None
+            MT5.append(",".join([name, f"{now:%Y-%m-%dT%H:%M}", f"{sd_:%Y-%m-%d}" if sd_ is not None and not pd.isna(sd_) else "",
+                                 str(front.und), fx(F0), fx(cc), fx(bs), "+" if tot(F0) > 0 else "-",
+                                 fx(fl1), fx(fl2), fx(float(putW)), fx(float(callW)), fx(fl0[0] if fl0 else None),
+                                 cash(fl1), cash(float(putW)), cash(float(callW))]))
+        except Exception as e_:
+            print("mt5 row failed:", e_)
         if g0 is not None and len(g0):
             say(f"0DTE (expiring {tod.expiration.min() + pd.Timedelta(hours=4):%H:%M} MU): gamma {'POSITIVE' if tot0(F0) > 0 else 'NEGATIVE'}"
                 + (f", flip {f(fl0[0])}" if fl0 else "") + f", call wall {f(c0)}, put wall {f(p0_)}")
@@ -655,4 +691,5 @@ if __name__ == "__main__":
         import traceback; traceback.print_exc()
         say(f"CME levels FAILED: {type(e).__name__}: {str(e)[:300]}"); open("levels.txt", "w").write("\n".join(OUT)); telegram(); raise
     open("levels.txt", "w").write("\n".join(OUT))
+    write_mt5()
     telegram()
