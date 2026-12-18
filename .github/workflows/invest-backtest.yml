@@ -1,5 +1,6 @@
 name: invest-backtest
 # Lives ONLY on the invest-backtest branch. Does not touch the CME bot on main.
+# Saves after every year of insider data, so a slow or stopped run keeps its progress.
 on:
   push:
     branches: [invest-backtest]
@@ -11,16 +12,24 @@ concurrency: { group: invest-backtest, cancel-in-progress: true }
 jobs:
   backtest:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 340
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: pip install -r requirements.txt
-      - run: python backtest.py
-      - name: Save results to this branch
+      - run: git config user.name invest-bot && git config user.email bot@users.noreply.github.com
+      - name: Insider buys, one year at a time (saved after each)
+        run: |
+          for y in $(seq 2006 $(date +%Y)); do
+            timeout 1500 python backtest.py --oi-year $y || echo "year $y failed/timed out"
+            git add backtest_out/oi && git commit -qm "insider data $y" && git pull -q --rebase && git push -q || true
+          done
+      - name: Prices and results
+        run: |
+          timeout 9000 python backtest.py
+      - name: Save results
         if: always()
         run: |
-          git config user.name invest-bot && git config user.email bot@users.noreply.github.com
-          git add -f backtest_out/results.txt backtest_out/stock_picks.csv backtest_out/equity.csv 2>/dev/null || true
-          git commit -m "backtest results" && git push || echo "nothing to save"
+          git add -f backtest_out/*.txt backtest_out/*.csv backtest_out/*.gz 2>/dev/null || true
+          git commit -qm "backtest results" && git pull -q --rebase && git push -q || echo "nothing to save"

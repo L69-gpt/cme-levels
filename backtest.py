@@ -84,43 +84,52 @@ def load_insider():
     return d
 
 
-def openinsider_signals(months):
-    """Every open-market insider PURCHASE of $25k+ from OpenInsider (SEC Form 4 data), fetched
-    month by month with paging (1000 rows a page). Clusters are counted here, not by the site:
-    for each month-end m, companies with 2+ DIFFERENT insiders buying, filed in the 60 days up to m."""
-    path = f'{OUT}/oi_buys.csv'
+def fetch_oi_year(y):
+    """All insider purchases of $25k+ FILED in year y (OpenInsider, paged). Saved to backtest_out/oi/y.csv."""
+    import urllib.parse
+    os.makedirs(f'{OUT}/oi', exist_ok=True)
+    path = f'{OUT}/oi/{y}.csv'
     if os.path.exists(path):
-        raw = pd.read_csv(path, parse_dates=['filed'])
-    else:
-        import urllib.parse
-        rows = []
-        first = (months[0] - pd.Timedelta(days=70)).to_period('M')
-        for per in pd.period_range(first, months[-1].to_period('M'), freq='M'):
-            a, b = per.start_time.strftime('%m/%d/%Y'), per.end_time.strftime('%m/%d/%Y')
-            for page in range(1, 20):
-                q = dict(fdr=f'{a} - {b}', xp=1, vl=25, sortcol=0, cnt=1000, page=page)
-                try:
-                    html = get('http://openinsider.com/screener?' + urllib.parse.urlencode(q)).decode('utf-8', 'replace')
-                    tabs = pd.read_html(io.StringIO(html))
-                except Exception as e:
-                    print('OI miss', per, page, e, flush=True); break
-                t = None
-                for x in tabs:
-                    x.columns = [str(c).replace('\xa0', ' ').strip() for c in x.columns]
-                    if 'Ticker' in x.columns and 'Insider Name' in x.columns:
-                        t = x; break
-                if t is None or t.empty:
-                    break
-                usd = t['Value'].astype(str).str.replace(r'[^0-9.]', '', regex=True).replace('', '0').astype(float)
-                rows.append(pd.DataFrame(dict(filed=pd.to_datetime(t['Filing Date'], errors='coerce'),
-                                              ticker=t['Ticker'].astype(str).str.strip().str.replace('.', '-', regex=False),
-                                              insider=t['Insider Name'].astype(str).str.strip(), usd=usd)))
-                print('OI', per, 'page', page, len(t), flush=True)
-                time.sleep(0.7)
-                if len(t) < 1000:
-                    break
-        raw = pd.concat(rows, ignore_index=True).dropna()
-        raw.to_csv(path, index=False)
+        return
+    rows, t0 = [], time.time()
+    for per in pd.period_range(f'{y}-01', f'{y}-12', freq='M'):
+        if per.start_time > pd.Timestamp.today():
+            break
+        a, b = per.start_time.strftime('%m/%d/%Y'), per.end_time.strftime('%m/%d/%Y')
+        for page in range(1, 20):
+            q = dict(fdr=f'{a} - {b}', xp=1, vl=25, sortcol=0, cnt=1000, page=page)
+            try:
+                html = get('http://openinsider.com/screener?' + urllib.parse.urlencode(q)).decode('utf-8', 'replace')
+                tabs = pd.read_html(io.StringIO(html))
+            except Exception as e:
+                print('OI miss', per, page, e, flush=True); break
+            t = None
+            for x in tabs:
+                x.columns = [str(c).replace('\xa0', ' ').strip() for c in x.columns]
+                if 'Ticker' in x.columns and 'Insider Name' in x.columns:
+                    t = x; break
+            if t is None or t.empty:
+                break
+            usd = t['Value'].astype(str).str.replace(r'[^0-9.]', '', regex=True).replace('', '0').astype(float)
+            rows.append(pd.DataFrame(dict(filed=pd.to_datetime(t['Filing Date'], errors='coerce'),
+                                          ticker=t['Ticker'].astype(str).str.strip().str.replace('.', '-', regex=False),
+                                          insider=t['Insider Name'].astype(str).str.strip(), usd=usd)))
+            print('OI', per, 'page', page, len(t), f'{time.time()-t0:.0f}s', flush=True)
+            time.sleep(0.5)
+            if len(t) < 1000:
+                break
+    d = pd.concat(rows, ignore_index=True).dropna() if rows else pd.DataFrame(columns=['filed', 'ticker', 'insider', 'usd'])
+    d.to_csv(path, index=False)
+    print('saved', path, len(d), 'buys', flush=True)
+
+
+def openinsider_signals(months):
+    """For each month-end m: companies with 2+ DIFFERENT insiders buying $25k+ (total), filed in the
+    60 days up to m. Clusters are counted here from every purchase (no look-ahead)."""
+    for y in range(months[0].year - 1, months[-1].year + 1):
+        fetch_oi_year(y)
+    raw = pd.concat([pd.read_csv(f'{OUT}/oi/{y}.csv', parse_dates=['filed'])
+                     for y in range(months[0].year - 1, months[-1].year + 1)], ignore_index=True).dropna()
     out = []
     for m in months:
         w = raw[(raw.filed > m - pd.Timedelta(days=60)) & (raw.filed <= m)]
@@ -146,7 +155,18 @@ def monthly_signals(ins, months):
 
 
 # ---------------------------------------------------------------- prices
-def prices(tickers, interval='1mo'):
+def prices(tickers, interval='1mo', name=None):
+    if name and os.path.exists(f'{OUT}/{name}_c.csv.gz'):
+        C = pd.read_csv(f'{OUT}/{name}_c.csv.gz', index_col=0, parse_dates=True)
+        DV = pd.read_csv(f'{OUT}/{name}_dv.csv.gz', index_col=0, parse_dates=True)
+        return C, DV
+    C, DV = _prices(tickers, interval)
+    if name:
+        C.to_csv(f'{OUT}/{name}_c.csv.gz'); DV.to_csv(f'{OUT}/{name}_dv.csv.gz')
+    return C, DV
+
+
+def _prices(tickers, interval='1mo'):
     import yfinance as yf
     tickers = sorted(set(tickers)); out_c, out_dv = [], []
     for i in range(0, len(tickers), 150):
@@ -279,10 +299,10 @@ def main(dry=False):
     if dry:
         P, C, DV, ins = fake()
     else:
-        P, _ = prices(ETF_ON + ETF_OFF + [BENCH])
+        P, _ = prices(ETF_ON + ETF_OFF + [BENCH], name='etf')
         months = [m for m in P.index if m.year >= START + 1 and not pd.isna(P.at[m, 'SPY'])]
         sig = openinsider_signals(months)
-        C, DV = prices(sig.ticker.unique().tolist())
+        C, DV = prices(sig.ticker.unique().tolist(), name='stocks')
     if dry:
         months = [m for m in P.index if m.year >= START + 1 and not pd.isna(P.at[m, 'SPY'])]
         sig = monthly_signals(ins, months)
@@ -344,4 +364,7 @@ def fake():
 
 
 if __name__ == '__main__':
-    main(dry='--dry-run' in sys.argv)
+    if '--oi-year' in sys.argv:
+        os.makedirs(OUT, exist_ok=True); fetch_oi_year(int(sys.argv[sys.argv.index('--oi-year') + 1]))
+    else:
+        main(dry='--dry-run' in sys.argv)
