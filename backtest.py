@@ -85,34 +85,52 @@ def load_insider():
 
 
 def openinsider_signals(months):
-    """Same signal straight from OpenInsider's screener (SEC Form 4 data): for each month-end m,
-    companies with 2+ insiders buying $25k+ filed in the 60 days up to m (no look-ahead)."""
-    path = f'{OUT}/oi_signals.csv'
+    """Every open-market insider PURCHASE of $25k+ from OpenInsider (SEC Form 4 data), fetched
+    month by month with paging (1000 rows a page). Clusters are counted here, not by the site:
+    for each month-end m, companies with 2+ DIFFERENT insiders buying, filed in the 60 days up to m."""
+    path = f'{OUT}/oi_buys.csv'
     if os.path.exists(path):
-        return pd.read_csv(path, parse_dates=['month'])
-    import urllib.parse
-    rows = []
+        raw = pd.read_csv(path, parse_dates=['filed'])
+    else:
+        import urllib.parse
+        rows = []
+        first = (months[0] - pd.Timedelta(days=70)).to_period('M')
+        for per in pd.period_range(first, months[-1].to_period('M'), freq='M'):
+            a, b = per.start_time.strftime('%m/%d/%Y'), per.end_time.strftime('%m/%d/%Y')
+            for page in range(1, 20):
+                q = dict(fdr=f'{a} - {b}', xp=1, vl=25, sortcol=0, cnt=1000, page=page)
+                try:
+                    html = get('http://openinsider.com/screener?' + urllib.parse.urlencode(q)).decode('utf-8', 'replace')
+                    tabs = pd.read_html(io.StringIO(html))
+                except Exception as e:
+                    print('OI miss', per, page, e, flush=True); break
+                t = None
+                for x in tabs:
+                    x.columns = [str(c).replace('\xa0', ' ').strip() for c in x.columns]
+                    if 'Ticker' in x.columns and 'Insider Name' in x.columns:
+                        t = x; break
+                if t is None or t.empty:
+                    break
+                usd = t['Value'].astype(str).str.replace(r'[^0-9.]', '', regex=True).replace('', '0').astype(float)
+                rows.append(pd.DataFrame(dict(filed=pd.to_datetime(t['Filing Date'], errors='coerce'),
+                                              ticker=t['Ticker'].astype(str).str.strip().str.replace('.', '-', regex=False),
+                                              insider=t['Insider Name'].astype(str).str.strip(), usd=usd)))
+                print('OI', per, 'page', page, len(t), flush=True)
+                time.sleep(0.7)
+                if len(t) < 1000:
+                    break
+        raw = pd.concat(rows, ignore_index=True).dropna()
+        raw.to_csv(path, index=False)
+    out = []
     for m in months:
-        a = (m - pd.Timedelta(days=60)).strftime('%m/%d/%Y'); b = m.strftime('%m/%d/%Y')
-        q = dict(fdr=f'{a} - {b}', xp=1, vl=25, grp=2, nil=2, sortcol=0, cnt=1000, page=1)
-        try:
-            html = get('http://openinsider.com/screener?' + urllib.parse.urlencode(q)).decode('utf-8', 'replace')
-            t = [x for x in pd.read_html(io.StringIO(html)) if 'Ticker' in [str(c).replace('\xa0', ' ').strip() for c in x.columns]]
-        except Exception as e:
-            print('OI miss', m.date(), e, flush=True); t = []
-        if t:
-            t = t[0]; t.columns = [str(c).replace('\xa0', ' ').strip() for c in t.columns]
-            usd = t['Value'].astype(str).str.replace(r'[^0-9.]', '', regex=True).replace('', '0').astype(float)
-            ins_n = pd.to_numeric(t['Ins'], errors='coerce').fillna(2) if 'Ins' in t else 2
-            for tk, n, u in zip(t['Ticker'].astype(str).str.strip().str.replace('.', '-', regex=False), np.broadcast_to(ins_n, len(t)), usd):
-                rows.append((m, tk, n, u))
-        print('OI', m.date(), len(t) if isinstance(t, pd.DataFrame) else 0, flush=True)
-        time.sleep(1.0)
-    d = pd.DataFrame(rows, columns=['month', 'ticker', 'insiders', 'usd'])
-    d = d[(d.usd >= 25_000) & (d.insiders >= 2)].groupby(['month', 'ticker'], as_index=False).agg(insiders=('insiders', 'max'), usd=('usd', 'sum'))
+        w = raw[(raw.filed > m - pd.Timedelta(days=60)) & (raw.filed <= m)]
+        g = w.groupby('ticker').agg(insiders=('insider', 'nunique'), usd=('usd', 'sum'))
+        g = g[(g.insiders >= 2) & (g.usd >= 25_000)]
+        out += [(m, t, r.insiders, r.usd) for t, r in g.iterrows()]
+    d = pd.DataFrame(out, columns=['month', 'ticker', 'insiders', 'usd'])
+    print('cluster signals per month (avg by year):', d.groupby(d.month.dt.year).size().div(12).round(0).to_dict(), flush=True)
     if d.empty:
-        raise SystemExit('OpenInsider returned nothing')
-    d.to_csv(path, index=False)
+        raise SystemExit('No cluster signals found')
     return d
 
 
@@ -165,7 +183,7 @@ def stock_pick(sig, C, DV, m, n=5):
     if s.empty:
         return []
     ok = []
-    for _, r in s.sort_values('usd', ascending=False).iterrows():
+    for _, r in s.sort_values(['insiders', 'usd'], ascending=False).iterrows():
         if r.ticker not in C.columns or m not in C.index or pd.isna(C.at[m, r.ticker]):
             ok.append((r.ticker, 'noprice')); continue
         if C.at[m, r.ticker] < 1 or DV.at[m, r.ticker] < 300_000:
@@ -280,7 +298,7 @@ def main(dry=False):
             rows.append(dict(month=m, ticker=t, kind=k, r=r, spy=s.iloc[-1] / P.at[m, 'SPY'] - 1))
     B = pd.DataFrame(rows)
     ok = B[B.kind == 'ok']
-    L.append('PART B — insider-buying stock picks, held 12 months each')
+    L.append('PART B — insider CLUSTER buys (2+ insiders), top 5 a month by # insiders, held 12 months')
     L.append(f"  picks: {len(ok)}   avg 12m return {ok.r.mean()*100:.1f}%   median {ok.r.median()*100:.1f}%   "
              f"S&P 500 same windows {ok.spy.mean()*100:.1f}%")
     L.append(f"  beat the S&P: {(ok.r > ok.spy).mean()*100:.0f}% of picks   lost 50%+: {(ok.r <= -0.5).mean()*100:.0f}%   "
