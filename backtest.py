@@ -2,7 +2,7 @@
 
 Part A  ETF sleeve: the bot's regime + top-3 momentum rules on long-history US ETFs
         (SPY, QQQ, EEM, IWM, GLD, TLT, BIL; the UCITS ETFs in the live bot track the same indexes).
-Part B  Stock sleeve: SEC Form 4 open-market purchases (official SEC bulk data, 2006+).
+Part B  Stock sleeve: SEC Form 4 open-market purchases via OpenInsider's screener (SEC blocks GitHub's servers).
         Each month: companies where 2+ insiders bought $25k+ total in the last 60 days (by filing
         date, so no look-ahead), price >= $1, $300k+/day traded. Top 5 by $ bought. Hold 12 months.
 Part C  Whole bot: $500 a month for every month, split like the bot (40%/20% stocks), vs
@@ -81,6 +81,38 @@ def load_insider():
     d = pd.concat(parts, ignore_index=True)
     d = d[(d.usd > 0) & (d.usd < 5e8) & d.ticker.str.fullmatch(r'[A-Z\-]{1,6}')]
     d.to_parquet(path)
+    return d
+
+
+def openinsider_signals(months):
+    """Same signal straight from OpenInsider's screener (SEC Form 4 data): for each month-end m,
+    companies with 2+ insiders buying $25k+ filed in the 60 days up to m (no look-ahead)."""
+    path = f'{OUT}/oi_signals.csv'
+    if os.path.exists(path):
+        return pd.read_csv(path, parse_dates=['month'])
+    import urllib.parse
+    rows = []
+    for m in months:
+        a = (m - pd.Timedelta(days=60)).strftime('%m/%d/%Y'); b = m.strftime('%m/%d/%Y')
+        q = dict(fdr=f'{a} - {b}', xp=1, vl=25, grp=2, nil=2, sortcol=0, cnt=1000, page=1)
+        try:
+            html = get('http://openinsider.com/screener?' + urllib.parse.urlencode(q)).decode('utf-8', 'replace')
+            t = [x for x in pd.read_html(io.StringIO(html)) if 'Ticker' in [str(c).replace('\xa0', ' ').strip() for c in x.columns]]
+        except Exception as e:
+            print('OI miss', m.date(), e, flush=True); t = []
+        if t:
+            t = t[0]; t.columns = [str(c).replace('\xa0', ' ').strip() for c in t.columns]
+            usd = t['Value'].astype(str).str.replace(r'[^0-9.]', '', regex=True).replace('', '0').astype(float)
+            ins_n = pd.to_numeric(t['Ins'], errors='coerce').fillna(2) if 'Ins' in t else 2
+            for tk, n, u in zip(t['Ticker'].astype(str).str.strip().str.replace('.', '-', regex=False), np.broadcast_to(ins_n, len(t)), usd):
+                rows.append((m, tk, n, u))
+        print('OI', m.date(), len(t) if isinstance(t, pd.DataFrame) else 0, flush=True)
+        time.sleep(1.0)
+    d = pd.DataFrame(rows, columns=['month', 'ticker', 'insiders', 'usd'])
+    d = d[(d.usd >= 25_000) & (d.insiders >= 2)].groupby(['month', 'ticker'], as_index=False).agg(insiders=('insiders', 'max'), usd=('usd', 'sum'))
+    if d.empty:
+        raise SystemExit('OpenInsider returned nothing')
+    d.to_csv(path, index=False)
     return d
 
 
@@ -229,12 +261,13 @@ def main(dry=False):
     if dry:
         P, C, DV, ins = fake()
     else:
-        ins = load_insider()
         P, _ = prices(ETF_ON + ETF_OFF + [BENCH])
-        allt = ins.groupby('ticker').filed.count()
-        C, DV = prices(allt.index.tolist())
-    months = [m for m in P.index if m.year >= START + 1 and not pd.isna(P.at[m, 'SPY'])]
-    sig = monthly_signals(ins, months)
+        months = [m for m in P.index if m.year >= START + 1 and not pd.isna(P.at[m, 'SPY'])]
+        sig = openinsider_signals(months)
+        C, DV = prices(sig.ticker.unique().tolist())
+    if dry:
+        months = [m for m in P.index if m.year >= START + 1 and not pd.isna(P.at[m, 'SPY'])]
+        sig = monthly_signals(ins, months)
     L = []
     # ---- Part B: each month's top-5 stocks, 12-month return vs SPY
     rows = []
