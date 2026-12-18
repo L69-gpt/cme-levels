@@ -36,7 +36,15 @@ def get(url, tries=5):
 
 # ---------------------------------------------------------------- SEC insider purchases
 def sec_quarter(y, q):
-    raw = get(f'https://www.sec.gov/files/structureddata/data/form-345-data-sets/{y}q{q}_form345.zip')
+    raw = None
+    for host in ('https://www.sec.gov', 'https://dcm.sec.gov'):
+        try:
+            raw = get(f'{host}/files/structureddata/data/insider-transactions-data-sets/{y}q{q}_form345.zip', tries=2)
+            break
+        except Exception as e:
+            err = e
+    if raw is None:
+        raise err
     z = zipfile.ZipFile(io.BytesIO(raw))
     rd = lambda n: pd.read_csv(z.open([f for f in z.namelist() if f.upper().endswith(n)][0]), sep='\t',
                                dtype=str, low_memory=False, on_bad_lines='skip')
@@ -65,7 +73,11 @@ def load_insider():
                 parts.append(sec_quarter(y, q)); print('SEC', y, q, len(parts[-1]), flush=True)
             except Exception as e:
                 print('SEC miss', y, q, e, flush=True)
+                if not parts and (y - START) * 4 + q >= 3:
+                    raise SystemExit('SEC refuses downloads: stopping early')
             time.sleep(0.5)
+    if not parts:
+        raise SystemExit('No SEC insider data could be downloaded')
     d = pd.concat(parts, ignore_index=True)
     d = d[(d.usd > 0) & (d.usd < 5e8) & d.ticker.str.fullmatch(r'[A-Z\-]{1,6}')]
     d.to_parquet(path)
