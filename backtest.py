@@ -97,7 +97,7 @@ def fetch_oi_year(y):
             break
         a, b = per.start_time.strftime('%m/%d/%Y'), per.end_time.strftime('%m/%d/%Y')
         for page in range(1, 20):
-            q = dict(fdr=f'{a} - {b}', xp=1, vl=25, sortcol=0, cnt=1000, page=page)
+            q = dict(fd=-1, fdr=f'{a} - {b}', td=0, xp=1, vl=25, sortcol=0, cnt=1000, page=page)
             try:
                 html = get('http://openinsider.com/screener?' + urllib.parse.urlencode(q)).decode('utf-8', 'replace')
                 tabs = pd.read_html(io.StringIO(html))
@@ -111,6 +111,10 @@ def fetch_oi_year(y):
             if t is None or t.empty:
                 break
             usd = t['Value'].astype(str).str.replace(r'[^0-9.]', '', regex=True).replace('', '0').astype(float)
+            fd = pd.to_datetime(t['Filing Date'], errors='coerce')
+            inside = ((fd >= per.start_time) & (fd <= per.end_time + pd.Timedelta(days=1))).mean()
+            if inside < 0.9:
+                raise SystemExit(f'Date filter ignored: only {inside:.0%} of rows filed in {per} (got {fd.min()} to {fd.max()})')
             rows.append(pd.DataFrame(dict(filed=pd.to_datetime(t['Filing Date'], errors='coerce'),
                                           ticker=t['Ticker'].astype(str).str.strip().str.replace('.', '-', regex=False),
                                           insider=t['Insider Name'].astype(str).str.strip(), usd=usd)))

@@ -22,7 +22,7 @@ jobs:
       - name: Insider buys, one year at a time (saved after each)
         run: |
           for y in $(seq 2006 $(date +%Y)); do
-            timeout 1500 python backtest.py --oi-year $y || echo "year $y failed/timed out"
+            timeout 1500 python backtest.py --oi-year $y; rc=$?; if [ $rc -eq 1 ] && [ ! -f backtest_out/oi/$y.csv ]; then echo "STOP: data check failed in $y"; exit 1; fi
             git add backtest_out/oi && git commit -qm "insider data $y" && git pull -q --rebase && git push -q || true
           done
       - name: Prices and results
