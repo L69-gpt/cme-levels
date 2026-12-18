@@ -42,7 +42,7 @@ def sec_quarter(y, q):
             raw = get(f'{host}/files/structureddata/data/insider-transactions-data-sets/{y}q{q}_form345.zip', tries=2)
             break
         except Exception as e:
-            err = e
+            err = e; print('  ', host, e, flush=True)
     if raw is None:
         raise err
     z = zipfile.ZipFile(io.BytesIO(raw))
