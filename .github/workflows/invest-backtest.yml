@@ -1,0 +1,26 @@
+name: invest-backtest
+# Lives ONLY on the invest-backtest branch. Does not touch the CME bot on main.
+on:
+  push:
+    branches: [invest-backtest]
+    paths-ignore: ['backtest_out/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: { group: invest-backtest, cancel-in-progress: true }
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -r requirements.txt
+      - run: python backtest.py
+      - name: Save results to this branch
+        if: always()
+        run: |
+          git config user.name invest-bot && git config user.email bot@users.noreply.github.com
+          git add -f backtest_out/results.txt backtest_out/stock_picks.csv backtest_out/equity.csv 2>/dev/null || true
+          git commit -m "backtest results" && git push || echo "nothing to save"
