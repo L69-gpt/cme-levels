@@ -1,0 +1,5 @@
+USDJPY 0 of 2374 18 s, fails 0
+USDJPY 100 of 2374 790 s, fails 19
+USDJPY 200 of 2374 1464 s, fails 40
+USDJPY 300 of 2374 2113 s, fails 57
+USDJPY 400 of 2374 2880 s, fails 89
