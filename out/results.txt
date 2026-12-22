@@ -1,0 +1,89 @@
+events 6479 activist 403 2012-01-03 2026-12-21
+no current ticker (delisted, bought out, renamed): activist 0 other 1
+tickers with prices 3675 of 3718
+skipped (reason, activist?): {('under $1', 0): 878, ('not trading then', 0): 409, ('under $500k a day', 0): 1386, ('no price data', 0): 71, ('under $500k a day', 1): 66, ('under $1', 1): 16, ('under 21 days of history', 0): 610, ('under 21 days of history', 1): 12, ('not trading then', 1): 7, ('no price data', 1): 1}
+activist: median run-up in the 20 days before 3.2 % mean 4.2 %; next-open gap mean 1.5 %
+
+## ACTIVIST FUNDS, all: 301 trades
+ 20d n=  300 avg    1.7% med    1.1% win  54% | vs small caps   1.1% (95%: -0.5 to 2.8) med  -0.4% beat  49% | vs S&P   0.8% | no top 2%:  -0.1%
+  3m n=  296 avg    3.5% med    2.3% win  55% | vs small caps   0.5% (95%: -1.6 to 2.6) med  -0.5% beat  49% | vs S&P  -0.2% | no top 2%:  -0.6%
+ 12m n=  287 avg    9.5% med    2.6% win  53% | vs small caps  -3.4% (95%: -8.8 to 2.1) med  -5.2% beat  41% | vs S&P  -6.0% | no top 2%:  -7.1%
+
+## activist 2012-2018: 140 trades
+ 20d n=  140 avg    1.1% med   -0.2% win  49% | vs small caps   0.4% (95%: -2.1 to 3.5) med  -1.1% beat  46% | vs S&P   0.4% | no top 2%:  -0.8%
+  3m n=  140 avg    4.2% med    1.7% win  55% | vs small caps   0.8% (95%: -2.7 to 4.4) med  -1.7% beat  44% | vs S&P   0.6% | no top 2%:  -0.6%
+ 12m n=  140 avg    8.1% med    5.4% win  56% | vs small caps  -2.9% (95%: -10.1 to 4.8) med  -4.2% beat  43% | vs S&P  -5.3% | no top 2%:  -5.7%
+
+## activist 2019-2026: 161 trades
+ 20d n=  160 avg    2.2% med    2.2% win  57% | vs small caps   1.7% (95%: -0.2 to 3.7) med   0.9% beat  52% | vs S&P   1.2% | no top 2%:   0.8%
+  3m n=  156 avg    2.9% med    2.6% win  54% | vs small caps   0.2% (95%: -2.4 to 2.8) med   1.4% beat  53% | vs S&P  -1.0% | no top 2%:  -0.7%
+ 12m n=  147 avg   10.9% med    1.0% win  51% | vs small caps  -3.8% (95%: -11.5 to 3.9) med  -7.6% beat  40% | vs S&P  -6.8% | no top 2%:  -7.4%
+
+## activist, price under $5: 37 trades
+ 20d n=   37 avg    5.9% med    3.5% win  51% | vs small caps   5.2% (95%: -3.7 to 16.6) med   1.0% beat  54% | vs S&P   4.9% | no top 2%:   1.4%
+  3m n=   36 avg    8.2% med    3.7% win  58% | vs small caps   4.0% (95%: -5.1 to 13.7) med   0.4% beat  50% | vs S&P   3.7% | no top 2%:   1.9%
+ 12m n=   34 avg    8.8% med  -16.5% win  41% | vs small caps  -3.6% (95%: -23.4 to 19.1) med -18.6% beat  32% | vs S&P  -6.1% | no top 2%: -12.6%
+
+## activist, price $5+: 264 trades
+ 20d n=  263 avg    1.1% med    1.0% win  54% | vs small caps   0.6% (95%: -0.7 to 1.8) med  -0.4% beat  49% | vs S&P   0.3% | no top 2%:  -0.0%
+  3m n=  260 avg    2.9% med    2.0% win  54% | vs small caps  -0.0% (95%: -2.1 to 2.1) med  -0.5% beat  48% | vs S&P  -0.8% | no top 2%:  -1.1%
+ 12m n=  253 avg    9.6% med    3.9% win  55% | vs small caps  -3.3% (95%: -8.6 to 2.0) med  -4.5% beat  43% | vs S&P  -6.0% | no top 2%:  -6.7%
+
+## activist, over $5M a day: 211 trades
+ 20d n=  210 avg    1.9% med    2.2% win  56% | vs small caps   1.1% (95%: -0.4 to 2.7) med   0.3% beat  52% | vs S&P   0.8% | no top 2%:   0.4%
+  3m n=  207 avg    4.8% med    3.0% win  57% | vs small caps   1.4% (95%: -1.0 to 3.9) med   0.8% beat  52% | vs S&P   0.9% | no top 2%:   0.3%
+ 12m n=  201 avg   10.3% med    2.4% win  53% | vs small caps  -1.6% (95%: -7.3 to 4.7) med  -2.9% beat  45% | vs S&P  -5.1% | no top 2%:  -5.3%
+
+## ALL OTHER 13D FILERS: 2721 trades
+ 20d n= 2693 avg   -1.2% med   -1.5% win  45% | vs small caps  -1.7% (95%: -2.8 to -0.6) med  -2.4% beat  42% | vs S&P  -2.1% | no top 2%:  -3.9%
+  3m n= 2647 avg   -0.9% med   -3.3% win  44% | vs small caps  -3.0% (95%: -5.3 to -0.7) med  -5.1% beat  40% | vs S&P  -4.1% | no top 2%:  -7.0%
+ 12m n= 2413 avg    0.8% med   -7.1% win  44% | vs small caps  -9.6% (95%: -13.7 to -4.9) med -16.8% beat  35% | vs S&P -13.4% | no top 2%: -17.0%
+
+by year, 12m vs small caps:
+      size  mean  median
+date                    
+2012    15  36.3    19.1
+2013    17   2.0     6.5
+2014    21 -14.7   -13.3
+2015    22  -6.3    -2.5
+2016    13 -12.8   -16.3
+2017    29  -8.4    -9.4
+2018    23  -5.4    -5.2
+2019    18  -3.8    -8.7
+2020    28   5.9     1.8
+2021    22   4.8    11.7
+2022    23  10.1     4.5
+2023    19 -23.1   -23.9
+2024    19 -11.9    -9.8
+2025    18 -18.2   -21.6
+
+
+# CONNORS DOUBLE 7s (long only): close > SMA200 and 7-day low close: buy; sell at 7-day high close. 0.04% round trip
+SPY 2003-2008:  57 trades, win  77%, avg  0.54%, PF 2.42, worst  -3.8%, worst open loss  -6.7%, hold 7d, entry also RSI2<10: 35%
+SPY 2009-2017: 101 trades, win  78%, avg  0.69%, PF 2.97, worst  -7.7%, worst open loss -14.0%, hold 7d, entry also RSI2<10: 32%
+SPY 2018-2022:  40 trades, win  68%, avg  0.26%, PF 1.27, worst  -6.2%, worst open loss -11.2%, hold 9d, entry also RSI2<10: 45%
+SPY 2023-2026:  45 trades, win  80%, avg  0.68%, PF 2.35, worst  -4.8%, worst open loss -10.4%, hold 8d, entry also RSI2<10: 44%
+QQQ 2003-2008:  60 trades, win  78%, avg  0.11%, PF 1.10, worst -30.1%, worst open loss -38.9%, hold 9d, entry also RSI2<10: 47%
+QQQ 2009-2017: 102 trades, win  78%, avg  0.79%, PF 2.70, worst  -6.7%, worst open loss -12.9%, hold 8d, entry also RSI2<10: 42%
+QQQ 2018-2022:  43 trades, win  72%, avg  0.61%, PF 1.54, worst  -8.5%, worst open loss -14.0%, hold 8d, entry also RSI2<10: 28%
+QQQ 2023-2026:  47 trades, win  70%, avg  0.84%, PF 2.33, worst  -6.6%, worst open loss -11.9%, hold 8d, entry also RSI2<10: 36%
+GLD 2003-2008:  34 trades, win  74%, avg  0.34%, PF 1.31, worst -13.5%, worst open loss -17.5%, hold 8d, entry also RSI2<10: 32%
+GLD 2009-2017:  64 trades, win  59%, avg  0.22%, PF 1.25, worst  -8.9%, worst open loss -11.6%, hold 10d, entry also RSI2<10: 28%
+GLD 2018-2022:  43 trades, win  72%, avg  0.63%, PF 2.27, worst  -4.6%, worst open loss  -6.6%, hold 7d, entry also RSI2<10: 35%
+GLD 2023-2026:  40 trades, win  82%, avg  0.88%, PF 2.28, worst  -8.1%, worst open loss -14.4%, hold 8d, entry also RSI2<10: 25%
+IWM 2003-2008:  57 trades, win  75%, avg  1.01%, PF 3.17, worst  -4.5%, worst open loss  -9.5%, hold 8d, entry also RSI2<10: 40%
+IWM 2009-2017: 103 trades, win  76%, avg  0.77%, PF 2.41, worst -10.3%, worst open loss -18.6%, hold 7d, entry also RSI2<10: 31%
+IWM 2018-2022:  39 trades, win  67%, avg -0.57%, PF 0.68, worst -34.8%, worst open loss -40.2%, hold 9d, entry also RSI2<10: 26%
+IWM 2023-2026:  40 trades, win  68%, avg  0.30%, PF 1.30, worst  -5.5%, worst open loss  -9.0%, hold 9d, entry also RSI2<10: 20%
+DIA 2003-2008:  56 trades, win  73%, avg  0.51%, PF 2.32, worst  -2.9%, worst open loss  -5.9%, hold 8d, entry also RSI2<10: 32%
+DIA 2009-2017:  96 trades, win  83%, avg  0.54%, PF 2.13, worst  -7.1%, worst open loss -12.8%, hold 8d, entry also RSI2<10: 36%
+DIA 2018-2022:  41 trades, win  61%, avg  0.10%, PF 1.11, worst  -7.3%, worst open loss -12.8%, hold 8d, entry also RSI2<10: 41%
+DIA 2023-2026:  49 trades, win  78%, avg  0.73%, PF 2.48, worst  -5.6%, worst open loss  -8.4%, hold 7d, entry also RSI2<10: 41%
+EWJ 2003-2008:  49 trades, win  80%, avg  0.46%, PF 1.52, worst -13.1%, worst open loss -18.2%, hold 8d, entry also RSI2<10: 22%
+EWJ 2009-2017:  72 trades, win  67%, avg  0.16%, PF 1.16, worst -11.0%, worst open loss -14.4%, hold 9d, entry also RSI2<10: 24%
+EWJ 2018-2022:  33 trades, win  70%, avg -0.49%, PF 0.67, worst -19.0%, worst open loss -26.6%, hold 10d, entry also RSI2<10: 30%
+EWJ 2023-2026:  52 trades, win  75%, avg  0.78%, PF 2.14, worst  -8.5%, worst open loss -14.3%, hold 8d, entry also RSI2<10: 27%
+SLV 2003-2008:  18 trades, win  61%, avg -0.66%, PF 0.77, worst -29.0%, worst open loss -38.4%, hold 10d, entry also RSI2<10: 50%
+SLV 2009-2017:  53 trades, win  62%, avg -0.23%, PF 0.90, worst -20.3%, worst open loss -26.2%, hold 10d, entry also RSI2<10: 23%
+SLV 2018-2022:  32 trades, win  69%, avg  0.58%, PF 1.39, worst -20.4%, worst open loss -32.8%, hold 8d, entry also RSI2<10: 31%
+SLV 2023-2026:  34 trades, win  68%, avg  0.10%, PF 1.06, worst  -8.8%, worst open loss -18.6%, hold 10d, entry also RSI2<10: 35%
