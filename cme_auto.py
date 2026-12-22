@@ -486,6 +486,7 @@ def run(c):
         # GEX (all expiries) + this-week-only
         vmap = {(r.exp, r.und): r for r in ex.itertuples()}
         F0 = front.F
+        flip_lim = 2 * F0 * (volw / 100) * math.sqrt(5 / 252)   # 2 weekly SDs: anything further is a scan-edge artifact
         def gex(oo):
             rows = []
             for r in oo.itertuples():
@@ -515,6 +516,7 @@ def run(c):
             xs = np.linspace(F0 * 0.97, F0 * 1.03, 241)
             ys = [tot(x) for x in xs]
             fl = [xs[i] - ys[i] * (xs[i + 1] - xs[i]) / (ys[i + 1] - ys[i]) for i in range(len(xs) - 1) if np.sign(ys[i]) != np.sign(ys[i + 1])]
+            fl = [q for q in fl if abs(q - F0) <= flip_lim]
             return g, sorted(fl, key=lambda q: abs(q - F0))[:2], tot
         g, flips, tot = gex(o)
         gw, flw, _ = gex(o[o.expiration <= weekly.exp])
@@ -543,7 +545,7 @@ def run(c):
             f"VOLD {front.vol*100:.2f}", f"VOLW {volw:.2f}", f"VOLM {volm:.2f}", exp_txt, f"FUT {tv}"] if x)
         sd_ = fut.loc[front.und, "sdate"] if front.und in fut.index else None
         say(f"\n— {name}" + (f" = {p['yld']} note futures, levels show on the {'US02Y' if name == 'ZT' else 'US10Y'} chart" if "dur" in p else "") + f" (futures {front.und} settle {F0:.{d}f}" + (f" from {sd_:%a %d %b}" if sd_ is not None and not pd.isna(sd_) else "") + " · levels in futures prices, indicator converts them live)")
-        say(f"Gamma now: {'POSITIVE (pinning, fade levels)' if tot(F0) > 0 else 'NEGATIVE (moves run)'}")
+        say(f"Gamma now: {'POSITIVE (pinning, fade levels)' if tot(F0) > 0 else 'NEGATIVE (moves run)'}" + ("" if flips else " · no flip within 2 weekly SDs (same gamma sign all the way)"))
         bp = (lambda pts: f" ≈ {pts / (F0 * p['dur']) * 1e4:.1f}bp of {p['yld']} yield") if "dur" in p else (lambda pts: "")
         say(f"Daily 1SD ±{F0 * front.vol / math.sqrt(252):.{d}f}{bp(F0 * front.vol / math.sqrt(252))} (expiry {front.exp:%a %d %b}, vol {front.vol*100:.2f}%)")
         say(f"Weekly vol {volw:.2f}% (locked {stp['week']}, expiry {stp['wexp']}) · Monthly vol {volm:.2f}% (locked {stp['month']}, expiry {stp['mexp']})")
@@ -551,22 +553,25 @@ def run(c):
         flip_note = " (DXY: opposite)" if name == "EUR" else " (yield: opposite)" if "dur" in p else ""
         up_word = {"EUR": "EUR UP / USD down", "NAS": "NAS UP", "GOLD": "GOLD UP", "OIL": "OIL UP"}.get(name, f"bonds UP = {p.get('yld', '')} YIELD DOWN")
         dn_word = {"EUR": "EUR DOWN / USD up", "NAS": "NAS DOWN", "GOLD": "GOLD DOWN", "OIL": "OIL DOWN"}.get(name, f"bonds DOWN = {p.get('yld', '')} YIELD UP")
+        pool = ex[ex.ty >= 2 / 252]
+        rre = pool.iloc[(pool.exp - wk_fri).abs().argsort()].iloc[0] if len(pool) else weekly
         try:
-            gwk = o[(o.expiration == weekly.exp) & (o.underlying == weekly.und)]
-            rr = rr25(gwk, weekly.F, weekly.ty if False else trading_years(now, weekly.exp))
+            gwk = o[(o.expiration == rre.exp) & (o.underlying == rre.und)]
+            rr = rr25(gwk, rre.F, trading_years(now, rre.exp))
         except Exception as e_:
             print("rr failed:", e_); rr = None
         if rr is not None:
-            prev = stp.get("rr")
-            ch = f", {rr - prev:+.2f} vs last run" if prev is not None else ""
-            stp["rr"] = round(rr, 3)
+            prev = stp.get("rr") if stp.get("rr_exp") == f"{rre.exp:%Y-%m-%d}" else None
+            ch = f", {rr - prev:+.2f} vs last run" if prev is not None else " (new expiry, no change shown)" if stp.get("rr") is not None else ""
+            stp["rr"], stp["rr_exp"] = round(rr, 3), f"{rre.exp:%Y-%m-%d}"
             lean = f"calls dearer → market paying for {up_word}" if rr > 0.05 else f"puts dearer → market paying for {dn_word}" if rr < -0.05 else "balanced"
-            say(f"Skew (25Δ RR, {weekly.exp:%a %d %b}): {rr:+.2f} vol{ch} → {lean}{flip_note}")
+            say(f"Skew (25Δ RR, {rre.exp:%a %d %b}): {rr:+.2f} vol{ch} → {lean}{flip_note}")
         mon = ex.iloc[(ex.exp - (now + pd.Timedelta(days=30))).abs().argsort()].iloc[0]
-        if mon.exp > front.exp:
-            tr = front.vol / mon.vol
+        tf = pool.iloc[0] if len(pool) else front          # term front = first expiry ≥ 2 trading days out
+        if mon.exp > tf.exp:
+            tr = tf.vol / mon.vol
             tnote = "front > 1-month → EVENT PREMIUM, big move priced soon" if tr > 1.1 else "front < 1-month → calm near term" if tr < 0.9 else "flat → nothing special priced"
-            say(f"Term: front {front.vol*100:.2f}% vs ~1-month {mon.vol*100:.2f}% ({mon.exp:%d %b}) → {tnote}")
+            say(f"Term: front {tf.vol*100:.2f}% ({tf.exp:%d %b}) vs ~1-month {mon.vol*100:.2f}% ({mon.exp:%d %b}) → {tnote}")
         try:
             vn, chm = flows(o, vmap)
             say(f"Vanna: if vol DROPS 1pt (e.g. after news) dealers {'BUY' if vn > 0 else 'SELL'} ~{abs(vn):,.0f} contracts → {'supports' if vn > 0 else 'pressures'} price{flip_note}")
@@ -576,7 +581,7 @@ def run(c):
         # today's CME expiries (next 24h) with the biggest OI → pin candidates into the cut
         if len(big):
             ex_t = tod.expiration.min() + pd.Timedelta(hours=4)
-            say(f"Expiring today {ex_t:%H:%M} MU: " + ", ".join(f"{k:.{d}f} fut ({v:,.0f} OI)" for k, v in big.items()) + " → pin candidates into the cut")
+            say(f"Expiring next {ex_t:%a %H:%M} MU: " + ", ".join(f"{k:.{d}f} fut ({v:,.0f} OI)" for k, v in big.items()) + " → pin candidates into the cut")
         cl = cot_line(name)
         if cl:
             say(cl)
@@ -593,7 +598,7 @@ def run(c):
             print("scorecard log failed:", e_)
         say("PASTE:\n" + paste)
         if g0 is not None and len(g0):
-            say(f"0DTE (expiring {tod.expiration.min() + pd.Timedelta(hours=4):%H:%M} MU): gamma {'POSITIVE' if tot0(F0) > 0 else 'NEGATIVE'}"
+            say(f"0DTE (expiring {tod.expiration.min() + pd.Timedelta(hours=4):%a %H:%M} MU): gamma {'POSITIVE' if tot0(F0) > 0 else 'NEGATIVE'}"
                 + (f", flip {f(fl0[0])}" if fl0 else "") + f", call wall {f(c0)}, put wall {f(p0_)}")
         if gw is not None:
             wc, wp, wpos, _ = pick_levels(gw, F0)
