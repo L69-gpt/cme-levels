@@ -19,7 +19,11 @@ def day(sym,d,div):
     return 'fail'
 def load(sym,div):
     D=[d for d in pd.date_range('2017-11-15','2026-12-21').date if d.weekday()<5]
-    with cf.ThreadPoolExecutor(4) as ex: R=list(ex.map(lambda d:day(sym,d,div),D))
+    t0=time.time(); R=[]
+    with cf.ThreadPoolExecutor(6) as ex:
+        for i,x in enumerate(ex.map(lambda d:day(sym,d,div),D)):
+            R.append(x)
+            if i%100==0: p(sym,i,'of',len(D),round(time.time()-t0),'s, fails',sum(isinstance(y,str) for y in R))
     f=sum(isinstance(x,str) for x in R); X=pd.concat([x for x in R if isinstance(x,pd.DataFrame) and len(x)]).sort_index(); p(sym,'days',len(D),'failed',f,'bars',len(X)); return X
 def run(X,cost,shift=0,late=0):
     X=X.copy(); X.index=X.index.tz_convert('Europe/London'); out=[]; rng=[]
@@ -47,5 +51,3 @@ U=load('USDJPY',1000.)
 B=run(U,.010); show(B,'cost 1.0 pip'); show(run(U,.020),'cost 2.0 pips'); show(run(U,0),'no cost'); show(run(U,.010,late=1),'1 min late'); show(run(U,.010,shift=-420),'Tokyo clock (7h earlier)'); show(run(U,.010,shift=300),'New York clock (5h later)')
 x=B.away; n=x[x.index>='2026-10-19']; p('since 19 Oct 2026, away:',len(n),'trades',round(n.sum(),2),'R'); s=x.sort_values(ascending=False); p('total',round(x.sum(),1),'R; without best 20:',round(s[20:].sum(),1),'; without best 50:',round(s[50:].sum(),1))
 sd=x.std()/np.sqrt(len(x)); p('t-stat',round(x.mean()/sd,2)); B.to_csv('out/yen_trades.csv')
-try: E=load('EURUSD',1e5); show(run(E,.00010),'EURUSD cost 1.0 pip')
-except Exception as e: p('eurusd',e)
