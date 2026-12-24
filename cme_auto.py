@@ -81,12 +81,18 @@ def discover(c):
         sub = opt[opt["underlying"].astype(str).str.match(rf"^{p['root']}[FGHJKMNQUVXZ]\d{{1,2}}$")]
         codes = sorted(sub["asset"].astype(str).unique())
         if codes:
-            found[name] = codes
+            found[name] = sorted(set(found.get(name, [])) | set(codes))   # keep old codes: weekly codes repeat every month
         say(f"{name}: option products {codes}")
         for a in codes:
             s = sub[sub["asset"] == a]
             say(f"   {a}: {len(s)} strikes, next expiry {pd.to_datetime(s['expiration']).min()}")
     json.dump(found, open("products.json", "w"), indent=1)
+    try:
+        st_ = json.load(open("state.json"))
+    except Exception:
+        st_ = {}
+    st_["discovered"] = f"{pd.Timestamp.now(tz='UTC'):%Y-%m-%d}"
+    json.dump(st_, open("state.json", "w"), indent=1)
     say("Saved products.json — commit it to the repo.")
 
 # ───────── Maths ─────────
@@ -357,11 +363,22 @@ def score_line(state, name):
 
 # ───────── Daily run ─────────
 def run(c):
-    prods = json.load(open("products.json"))
     try:
         state = json.load(open("state.json"))
     except Exception:
         state = {}
+    last = state.get("discovered")
+    if last is None or pd.Timestamp.now(tz="UTC").tz_localize(None) - pd.Timestamp(last) > pd.Timedelta(days=7):
+        try:
+            print("option codes older than 7 days → refreshing them first")
+            discover(c)
+            OUT.clear()                              # don't send the discover list to Telegram
+            state = json.load(open("state.json"))
+        except SystemExit as e_:
+            print("code refresh skipped:", e_)
+        except Exception as e_:
+            print("code refresh failed, using the saved codes:", e_)
+    prods = json.load(open("products.json"))
     end = data_end(c)
     now = pd.Timestamp.now(tz="UTC")
     try:
@@ -381,8 +398,12 @@ def run(c):
         for i in range(0, len(par), 4):
             try:
                 dparts.append(guarded(c, f"definitions {name} {i // 4 + 1}/{-(-len(par) // 4)}", schema="definition", symbols=par[i:i + 4], stype_in="parent", start=day0, end=end))
-            except db.BentoClientError as e_:
-                print(f"{name}: skipped codes {par[i:i + 4]} (Databento rejected them: {str(e_)[:80]})")
+            except db.BentoClientError:
+                for one in par[i:i + 4]:
+                    try:
+                        dparts.append(fetch(c, schema="definition", symbols=[one], stype_in="parent", start=day0, end=end))
+                    except db.BentoClientError as e_:
+                        print(f"{name}: skipped code {one} (Databento rejected it: {str(e_)[:80]})")
     defs = pd.concat(dparts).sort_index().groupby("instrument_id").last()
     sstart = day0 - pd.Timedelta(days=3)         # covers the last OI publication (weekends too)
     # 1) futures first (tiny) → reference price per product
@@ -430,6 +451,7 @@ def run(c):
     defs["settle"] = st["price"].reindex(defs.index)
     defs["sdate"] = pd.to_datetime(st["ts_ref"], utc=True).reindex(defs.index)
     fut = defs[defs["instrument_class"] == "F"].set_index("raw_symbol")
+    newest_settle = fut["sdate"].max()
 
     for name, p in PRODUCTS.items():
         if not prods.get(name):
@@ -545,6 +567,12 @@ def run(c):
             f"VOLD {front.vol*100:.2f}", f"VOLW {volw:.2f}", f"VOLM {volm:.2f}", exp_txt, f"FUT {tv}"] if x)
         sd_ = fut.loc[front.und, "sdate"] if front.und in fut.index else None
         say(f"\n— {name}" + (f" = {p['yld']} note futures, levels show on the {'US02Y' if name == 'ZT' else 'US10Y'} chart" if "dur" in p else "") + f" (futures {front.und} settle {F0:.{d}f}" + (f" from {sd_:%a %d %b}" if sd_ is not None and not pd.isna(sd_) else "") + " · levels in futures prices, indicator converts them live)")
+        if sd_ is not None and not pd.isna(sd_) and not pd.isna(newest_settle) and sd_.normalize() < newest_settle.normalize():
+            say(f"⚠ {name} futures settle is from {sd_:%a %d %b}, the others are from {newest_settle:%a %d %b} → levels use an OLD price today")
+            fr_ = fst[(fst.stat_type == 3)]
+            fid_ = [int(i) for i in defs.index[defs["raw_symbol"] == front.und]]
+            fr_ = fr_[fr_.instrument_id.isin(fid_)]
+            print(f"[debug] {name} settle records:\n", fr_.tail(6).to_string() if len(fr_) else "none")
         say(f"Gamma now: {'POSITIVE (pinning, fade levels)' if tot(F0) > 0 else 'NEGATIVE (moves run)'}" + ("" if flips else " · no flip within 2 weekly SDs (same gamma sign all the way)"))
         bp = (lambda pts: f" ≈ {pts / (F0 * p['dur']) * 1e4:.1f}bp of {p['yld']} yield") if "dur" in p else (lambda pts: "")
         say(f"Daily 1SD ±{F0 * front.vol / math.sqrt(252):.{d}f}{bp(F0 * front.vol / math.sqrt(252))} (expiry {front.exp:%a %d %b}, vol {front.vol*100:.2f}%)")
