@@ -23,7 +23,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install databento pandas numpy requests
+      - run: pip install databento pandas numpy requests pyarrow
+      # downloaded chunks are kept between runs → a failed run can be re-run without paying twice
+      - uses: actions/cache/restore@v4
+        with:
+          path: gexcache
+          key: gexcache-${{ github.run_id }}
+          restore-keys: gexcache-
       - name: Backfill
         env:
           DATABENTO_API_KEY: ${{ secrets.DATABENTO_API_KEY }}
@@ -31,16 +37,29 @@ jobs:
           END: ${{ github.event.inputs.end }}
           MAX_COST: ${{ github.event.inputs.max_cost }}
         run: python gex_backfill.py
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: gexcache
+          key: gexcache-${{ github.run_id }}
       - name: Save gex_history files
         if: always()
+        env:
+          START: ${{ github.event.inputs.start }}
+          END: ${{ github.event.inputs.end }}
         run: |
           git config user.name "cme-bot"; git config user.email "bot@users.noreply.github.com"
+          [ -f gex_history.csv ] || { echo "no results to save"; exit 0; }
+          SUF=""; [ "${START:0:4}" != "2026" ] && SUF="_${START}_${END}"
+          mkdir -p /tmp/out && mv gex_history.csv /tmp/out/gex_history$SUF.csv && mv gex_history.txt /tmp/out/gex_history$SUF.txt
           git pull --rebase || true
-          git add gex_history.csv gex_history.txt 2>/dev/null; git commit -m "backfill: NAS GEX history" && git push || echo "nothing to commit"
+          cp /tmp/out/gex_history* .
+          git add gex_history$SUF.csv gex_history$SUF.txt; git commit -m "backfill: NAS GEX history $START → $END" && git push || echo "nothing to commit"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: gex-history
           path: |
-            gex_history.csv
-            gex_history.txt
+            gex_history*.csv
+            gex_history*.txt
+          if-no-files-found: ignore

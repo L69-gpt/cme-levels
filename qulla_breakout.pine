@@ -1,0 +1,77 @@
+//@version=6
+// Luv Qulla Breakout — Qullamaggie-style breakout, rules version, for indices / stocks (daily)
+// 1) Prior run: price up >= X% from the lowest low of the last N bars (strong momentum)
+// 2) Tight base: last K bars' range <= Y% of price (or ATR contraction), above rising 10 & 20 MA
+// 3) Buy stop above the base high. Stop = entry - stop ATR (≈ low of day)
+// 4) After D days sell a part, move stop to breakeven; trail the rest: exit on close < 10 or 20 MA
+// Risk per trade is fixed % of equity. Long only (he is long-biased). Optional market filter.
+strategy("Luv Qulla Breakout", shorttitle = "Qulla BO", overlay = true, initial_capital = 100000,
+     default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 0,
+     commission_type = strategy.commission.percent, commission_value = 0.01, slippage = 1, margin_long = 5, margin_short = 5)
+
+g1 = "1 · Momentum + base"
+runLen  = input.int(60, "Prior run: look back (bars)", minval = 10, group = g1)
+runPct  = input.float(10.0, "Prior run: min gain %", minval = 0, step = 1, group = g1)
+baseLen = input.int(10, "Base length (bars)", minval = 3, group = g1)
+basePct = input.float(6.0, "Base max range % of price", minval = 0.5, step = 0.5, group = g1)
+needMA  = input.bool(true, "Above rising 10 & 20 MA", group = g1)
+useMkt  = input.bool(false, "Market filter: index above its 20 MA", group = g1)
+mktSym  = input.symbol("NASDAQ:NDX", "Market index", group = g1)
+
+g2 = "2 · Entry, stop, exits"
+stopAtr = input.float(1.0, "Stop distance (× ATR14)", minval = 0.2, step = 0.1, group = g2)
+riskPct = input.float(0.5, "Risk per trade %", minval = 0.05, step = 0.05, group = g2)
+partD   = input.int(4, "Sell part after (days)", minval = 1, group = g2)
+partPct = input.float(33, "Part to sell %", minval = 0, maxval = 100, group = g2)
+trailMA = input.string("10", "Trail MA (exit on close below)", options = ["10", "20"], group = g2)
+maxHold = input.int(120, "Max hold (bars)", minval = 5, group = g2)
+
+ma10 = ta.sma(close, 10)
+ma20 = ta.sma(close, 20)
+atr  = ta.atr(14)
+lowRun   = ta.lowest(low, runLen)
+runOk    = (close / lowRun - 1) * 100 >= runPct
+baseHi   = ta.highest(high, baseLen)
+baseLo   = ta.lowest(low, baseLen)
+baseOk   = (baseHi - baseLo) / close * 100 <= basePct
+maOk     = not needMA or (close > ma10 and ma10 > ma10[1] and close > ma20 and ma20 > ma20[1])
+mktC     = request.security(mktSym, timeframe.period, close, lookahead = barmerge.lookahead_off)
+mktM     = request.security(mktSym, timeframe.period, ta.sma(close, 20), lookahead = barmerge.lookahead_off)
+mktOk    = not useMkt or mktC > mktM
+setup    = runOk and baseOk and maOk and mktOk and strategy.position_size == 0
+
+var float stopPx = na
+var float entPx  = na
+var int   entBar = na
+var bool  partDone = false
+
+if setup
+    trig  = baseHi + syminfo.mintick
+    sl    = trig - stopAtr * atr
+    riskU = trig - sl
+    qty   = riskU > 0 ? strategy.equity * riskPct / 100 / (riskU * syminfo.pointvalue) : 0
+    if qty > 0
+        strategy.entry("L", strategy.long, qty = qty, stop = trig)
+        stopPx := sl
+else if strategy.position_size == 0
+    strategy.cancel("L")
+
+if strategy.position_size > 0 and strategy.position_size[1] == 0
+    entPx := strategy.position_avg_price
+    entBar := bar_index
+    partDone := false
+
+if strategy.position_size > 0
+    held = bar_index - entBar
+    if not partDone and held >= partD and partPct > 0
+        strategy.close("L", qty_percent = partPct, comment = "part")
+        partDone := true
+        stopPx := math.max(stopPx, entPx)
+    strategy.exit("Lx", "L", stop = stopPx)
+    trail = trailMA == "10" ? ma10 : ma20
+    if (held >= 1 and close < trail) or held >= maxHold
+        strategy.close("L", comment = "trail")
+
+plot(ma10, "MA10", color.new(color.orange, 30))
+plot(ma20, "MA20", color.new(color.blue, 30))
+plotshape(setup, "Setup", shape.triangleup, location.belowbar, color.new(color.lime, 0), size = size.tiny)
